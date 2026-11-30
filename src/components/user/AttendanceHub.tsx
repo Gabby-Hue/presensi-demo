@@ -47,6 +47,7 @@ import { isWeekendDateString, isAfterTimeOfDay, todayWIB, getInitials } from '..
 import { resolveWorkDay, isOvernight, isLateForShift, isClockOutOpenForShift, swapOverrides } from '../../utils/shifts';
 import { ShiftSwapPanel } from './ShiftSwapPanel';
 import { NotificationBell } from '../ui/NotificationBell';
+import { LeaderboardButton, LeaderboardModal, useLeaderboard } from './Leaderboard';
 import { addMinutes } from '../../utils/time';
 import { DEFAULT_LEAVE_QUOTA, leaveDaysUsed, lateMinutes, scheduleFor } from '../../utils/payroll';
 import { getHolidayName, isNationalHoliday } from '../../utils/holidays';
@@ -257,6 +258,9 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   };
 
   const [showProfileDrawer, setShowProfileDrawer] = useState(false);
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const leaderRows = useLeaderboard(user, officeList);
+  const myRank = leaderRows?.find((r) => r.user.id === user.id)?.rank;
   const [showLogoutDialog, setShowLogoutDialog] = useState(false);
   const [leaveCategoryFilter, setLeaveCategoryFilter] = useState<'izin' | 'sakit' | 'lembur' | 'telat'>('izin');
   const [showCategoryDropdown, setShowCategoryDropdown] = useState(false);
@@ -1068,6 +1072,7 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
                 Selamat datang, {firstName}
               </Text>
             </View>
+            <LeaderboardButton rank={myRank} onPress={() => setShowLeaderboard(true)} />
             <NotificationBell userId={user.id} />
             <View style={styles.dateBadgeMini}>
               <Text style={styles.dateBadgeMiniText}>
@@ -1973,6 +1978,13 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
         userName={user.fullName}
         isProfileOpen={showProfileDrawer}
         onProfilePress={() => setShowProfileDrawer((prev) => !prev)}
+      />
+
+      <LeaderboardModal
+        visible={showLeaderboard}
+        onClose={() => setShowLeaderboard(false)}
+        user={user}
+        rows={leaderRows}
       />
 
       {/* 3/4 Height Profile Bottom Sheet with Darkened Backdrop */}

@@ -17,7 +17,11 @@ export interface Insights {
   byDept: Array<{ dept: string; telat: number; hadir: number; rate: number }>;
   topTelat: Array<{ user: UserProfile; count: number }>;
   topAlpha: Array<{ user: UserProfile; count: number }>;
+  /** Peringkat karyawan: skor = tepat*3 + telat*1 - alpha*5 (izin netral). */
+  leaderboard: Array<{ user: UserProfile; rank: number; score: number; tepat: number; telat: number; alpha: number }>;
 }
+
+export const leaderScore = (tepat: number, telat: number, alpha: number) => tepat * 3 + telat - alpha * 5;
 
 const isLeave = (r: AttendanceRecord) =>
   (r.type === 'izin_sakit' || r.sessionType === 'izin_sakit') &&
@@ -60,6 +64,7 @@ export function buildInsights(
     }
   }
 
+  const tepatCount = new Map<string, number>();
   const telatCount = new Map<string, number>();
   const alphaCount = new Map<string, number>();
   const dept = new Map<string, { telat: number; hadir: number }>();
@@ -80,7 +85,10 @@ export function buildInsights(
           days[i].telat++;
           dd.telat++;
           telatCount.set(u.id, (telatCount.get(u.id) || 0) + 1);
-        } else days[i].tepat++;
+        } else {
+          days[i].tepat++;
+          tepatCount.set(u.id, (tepatCount.get(u.id) || 0) + 1);
+        }
         return;
       }
       if (!scheduleFor(u, d, shifts, office).workday) return;
@@ -114,5 +122,21 @@ export function buildInsights(
       .sort((a, b) => b.telat - a.telat || b.rate - a.rate),
     topTelat: top(telatCount),
     topAlpha: top(alphaCount),
+    leaderboard: staff
+      .map((user) => {
+        const tepat = tepatCount.get(user.id) || 0;
+        const telat = telatCount.get(user.id) || 0;
+        const alpha = alphaCount.get(user.id) || 0;
+        return { user, tepat, telat, alpha, score: leaderScore(tepat, telat, alpha) };
+      })
+      .filter((x) => x.tepat + x.telat > 0)
+      // seri: lebih sedikit alpha, lalu lebih sedikit telat
+      .sort((a, b) => b.score - a.score || a.alpha - b.alpha || a.telat - b.telat)
+      // seri penuh (skor, alpha, telat sama) berbagi peringkat: 1, 1, 3
+      .map((x, i, arr) => {
+        let j = i;
+        while (j > 0 && arr[j - 1].score === x.score && arr[j - 1].alpha === x.alpha && arr[j - 1].telat === x.telat) j--;
+        return { ...x, rank: j + 1 };
+      }),
   };
 }

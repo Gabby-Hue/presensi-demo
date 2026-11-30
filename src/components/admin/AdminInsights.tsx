@@ -62,7 +62,13 @@ export const AdminInsights: React.FC<Props> = ({ currentAdmin, users, offices })
     return buildInsights(withSwaps, records, shifts, offices, from, today);
   }, [range, users, records, shifts, swaps, offices, today]);
 
-  const maxDay = Math.max(1, ...data.days.map((d) => d.tepat + d.telat + d.izin + d.alpha));
+  // Employee of the month: selalu bulan kalender berjalan (data 60 hari sudah mencakup)
+  const month = useMemo(() => {
+    const withSwaps = swaps.length ? users.map((u) => ({ ...u, shiftOverrides: swapOverrides(swaps, u.id) })) : users;
+    return buildInsights(withSwaps, records, shifts, offices, today.slice(0, 8) + '01', today).leaderboard.slice(0, 10);
+  }, [users, records, shifts, swaps, offices, today]);
+
+  const maxDay =Math.max(1, ...data.days.map((d) => d.tepat + d.telat + d.izin + d.alpha));
   const maxDeptTelat = Math.max(1, ...data.byDept.map((d) => d.telat));
   const hovered = hover != null ? data.days[hover] : null;
 
@@ -155,6 +161,28 @@ export const AdminInsights: React.FC<Props> = ({ currentAdmin, users, offices })
             <Text style={styles.hint}>Persen = telat dibanding jumlah kehadiran divisi itu.</Text>
           </View>
 
+          {/* Leaderboard bulan ini */}
+          <View>
+            <Text style={styles.section}>Employee of the Month</Text>
+            <Text style={styles.hint}>Bulan berjalan. Skor = tepat waktu x3 + telat x1 - alpha x5. Izin/sakit tidak mengurangi.</Text>
+            {month.length === 0 ? (
+              <Text style={styles.hint}>Belum ada kehadiran bulan ini.</Text>
+            ) : (
+              month.map((x, i) => (
+                <View key={x.user.id} style={[styles.topItem, i === 0 && styles.champion]}>
+                  <Text style={[styles.topRank, x.rank <= 3 && { color: colors.primary }]}>{x.rank}</Text>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.topName} numberOfLines={1}>{x.user.fullName}</Text>
+                    <Text style={styles.topDept} numberOfLines={1}>
+                      {x.user.department || '-'} · {x.tepat} tepat · {x.telat} telat · {x.alpha} alpha
+                    </Text>
+                  </View>
+                  <Text style={[styles.topCount, { color: colors.primary, fontVariant: ['tabular-nums'] }]}>{x.score} poin</Text>
+                </View>
+              ))
+            )}
+          </View>
+
           {/* Karyawan perlu perhatian */}
           <View style={styles.topRow}>
             <TopList title="Paling sering telat" items={data.topTelat} unit="x telat" color={DAY_PALETTE.telat.bg} />
@@ -229,6 +257,7 @@ const styles = StyleSheet.create({
   topRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   topBox: { flexGrow: 1, flexBasis: 240, borderWidth: 1, borderColor: colors.borderMuted, borderRadius: radius.md, padding: 10 },
   topItem: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.surfaceSoft },
+  champion: { backgroundColor: colors.primarySoft, borderRadius: radius.md, paddingHorizontal: 6 },
   topRank: { width: 18, fontSize: fontSize.xs, fontWeight: '800', color: colors.muted, textAlign: 'center' },
   topName: { fontSize: fontSize.sm, fontWeight: '700', color: colors.ink },
   topDept: { fontSize: 11, color: colors.muted },
