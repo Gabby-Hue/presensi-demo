@@ -50,6 +50,9 @@ function mapUser(u: any): UserProfile {
     avatarUrl: u.avatar_url || u.avatarUrl || undefined,
     createdBy: u.created_by != null ? String(u.created_by) : null,
     phoneNumber: u.phone_number || u.phoneNumber || undefined,
+    birthDate: u.birth_date || u.birthDate || undefined,
+    address: u.address || undefined,
+    emergencyContact: u.emergency_contact || u.emergencyContact || undefined,
     deviceModel: u.device_model || u.deviceModel || undefined,
     deviceId: u.device_id || u.deviceId || undefined,
     plainPassword: u.plain_password || u.plainPassword || '123456',
@@ -305,6 +308,28 @@ export class AttendanceService {
       return { success: true, user: user || undefined };
     } catch (e: any) {
       return { success: false, message: e?.message || 'Gagal memperbarui foto profil.' };
+    }
+  }
+
+  static async updatePersonalInfo(
+    userId: string,
+    info: { phoneNumber: string; birthDate: string; address: string; emergencyContact: string }
+  ): Promise<{ success: boolean; user?: UserProfile; message?: string }> {
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({
+          phone_number: info.phoneNumber || null,
+          birth_date: info.birthDate || null,
+          address: info.address || null,
+          emergency_contact: info.emergencyContact || null,
+        })
+        .eq('id', userId);
+      if (error) throw new Error(error.message);
+      const user = await this.getCurrentProfile(userId);
+      return { success: true, user: user || undefined };
+    } catch (e: any) {
+      return { success: false, message: e?.message || 'Gagal menyimpan info pribadi.' };
     }
   }
 

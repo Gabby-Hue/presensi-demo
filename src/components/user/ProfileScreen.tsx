@@ -11,6 +11,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   TouchableWithoutFeedback,
   View,
@@ -46,6 +47,42 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [photoPickerModal, setPhotoPickerModal] = useState(false);
   const [cameraModalVisible, setCameraModalVisible] = useState(false);
+
+  const [info, setInfo] = useState({
+    phoneNumber: user.phoneNumber || '',
+    birthDate: user.birthDate || '',
+    address: user.address || '',
+    emergencyContact: user.emergencyContact || '',
+  });
+  const [savingInfo, setSavingInfo] = useState(false);
+
+  const saveInfo = async () => {
+    const birth = info.birthDate.trim();
+    const phone = info.phoneNumber.trim();
+    if (birth && (!/^\d{4}-\d{2}-\d{2}$/.test(birth) || isNaN(Date.parse(birth)) || birth > new Date().toISOString().slice(0, 10))) {
+      fail();
+      return Alert.alert('Tanggal lahir tidak valid', 'Gunakan format TTTT-BB-HH, contoh 1999-08-17.');
+    }
+    if (phone && !/^\+?[0-9 -]{8,16}$/.test(phone)) {
+      fail();
+      return Alert.alert('No. HP tidak valid', 'Isi 8-16 digit angka, contoh 081234567890.');
+    }
+    setSavingInfo(true);
+    const res = await AttendanceService.updatePersonalInfo(user.id, {
+      phoneNumber: phone,
+      birthDate: birth,
+      address: info.address.trim(),
+      emergencyContact: info.emergencyContact.trim(),
+    });
+    setSavingInfo(false);
+    if (!res.success) {
+      fail();
+      return Alert.alert('Gagal', res.message || 'Gagal menyimpan.');
+    }
+    if (res.user) onUpdateUser?.(res.user);
+    succeed();
+    Alert.alert('Tersimpan', 'Info pribadi berhasil diperbarui.');
+  };
 
   const isAdminRole = user.role === 'admin' || user.role === 'superadmin';
   const [deviceModel, setDeviceModel] = useState<string>(
@@ -301,6 +338,39 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             </View>
           </View>
 
+          {/* Info Pribadi — diisi sendiri oleh karyawan */}
+          <View style={[styles.infoCard, { paddingVertical: 14 }]}>
+            <Text style={styles.sectionTitle}>Info Pribadi</Text>
+            {([
+              ['phoneNumber', 'No. HP / WhatsApp', '081234567890', 'phone-pad'],
+              ['birthDate', 'Tanggal Lahir (TTTT-BB-HH)', '1999-08-17', 'numbers-and-punctuation'],
+              ['address', 'Alamat Domisili', 'Jl. ...', 'default'],
+              ['emergencyContact', 'Kontak Darurat (nama & no. HP)', 'Ibu - 0812...', 'default'],
+            ] as const).map(([key, label, ph, kb]) => (
+              <View key={key} style={{ marginTop: 10 }}>
+                <Text style={styles.infoLabel}>{label}</Text>
+                <TextInput
+                  style={styles.input}
+                  value={info[key]}
+                  onChangeText={(v) => setInfo((s) => ({ ...s, [key]: v }))}
+                  placeholder={ph}
+                  placeholderTextColor={colors.faint}
+                  keyboardType={kb}
+                  multiline={key === 'address'}
+                  accessibilityLabel={label}
+                />
+              </View>
+            ))}
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={saveInfo}
+              disabled={savingInfo}
+              style={[styles.saveBtn, savingInfo && { opacity: 0.6 }]}
+            >
+              {savingInfo ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.saveBtnText}>Simpan Info Pribadi</Text>}
+            </TouchableOpacity>
+          </View>
+
           {/* Tombol Logout Akun */}
           {onLogout && (
             <TouchableOpacity
@@ -550,6 +620,25 @@ const styles = StyleSheet.create({
     marginTop: 3,
     lineHeight: 16,
   },
+  sectionTitle: { fontSize: 14, fontWeight: '700', color: colors.ink },
+  input: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: colors.ink,
+    backgroundColor: colors.surfaceSoft,
+  },
+  saveBtn: {
+    marginTop: 14,
+    backgroundColor: colors.primary,
+    borderRadius: radius.md,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  saveBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
   rowDivider: {
     height: 1,
     backgroundColor: colors.borderMuted,

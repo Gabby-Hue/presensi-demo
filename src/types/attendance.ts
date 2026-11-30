@@ -33,6 +33,10 @@ export interface UserProfile {
   avatarUrl?: string;
   createdBy?: string | null;
   phoneNumber?: string;
+  /** YYYY-MM-DD */
+  birthDate?: string;
+  address?: string;
+  emergencyContact?: string;
   deviceModel?: string;
   deviceId?: string;
   plainPassword?: string;

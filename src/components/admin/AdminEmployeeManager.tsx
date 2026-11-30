@@ -401,6 +401,12 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
                     ? `Terkunci: ${item.deviceModel || item.deviceId}`
                     : 'Belum ada perangkat terkunci'}
                 </Text>
+                {(item.phoneNumber || item.birthDate) && (
+                  <Text style={styles.deviceText}>
+                    {[item.phoneNumber && `HP: ${item.phoneNumber}`, item.birthDate && `Lahir: ${item.birthDate}`].filter(Boolean).join(' · ')}
+                  </Text>
+                )}
+                {item.emergencyContact && <Text style={styles.deviceText}>Darurat: {item.emergencyContact}</Text>}
               </View>
               <View style={styles.userActions}>
               <TouchableOpacity
