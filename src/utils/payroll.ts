@@ -142,6 +142,7 @@ export function countLeaveDays(start: string, end: string, halfDay: boolean, isO
 }
 
 export interface PayrollRow {
+  userId: string;
   nama: string;
   departemen: string;
   hariKerja: number;
@@ -191,6 +192,7 @@ export function buildPayroll(
       });
 
       const row: PayrollRow = {
+        userId: u.id,
         nama: u.fullName,
         departemen: u.department || '-',
         hariKerja: 0, hadir: 0, terlambat: 0, menitTerlambat: 0, izin: 0, sakit: 0, alpha: 0,
@@ -198,6 +200,16 @@ export function buildPayroll(
         kuotaCuti: u.leaveQuota ?? DEFAULT_LEAVE_QUOTA,
         sisaCuti: 0,
       };
+
+      // Pengajuan lembur disetujui: "[LEMBUR] 17:00 - 20:00 (3 Jam) | ..."
+      const overtimeOn = new Set<string>();
+      own
+        .filter((r) => r.sessionType === 'izin_sakit' && r.reason?.startsWith('[LEMBUR]') && r.approvalStatus === 'approved' && (r.startDate || r.date || '').startsWith(ym))
+        .forEach((r) => {
+          const h = Number(/\(([\d.]+)\s*Jam\)/.exec(r.reason || '')?.[1]) || 0;
+          row.jamLembur += h;
+          if (h) overtimeOn.add((r.startDate || r.date).slice(0, 10));
+        });
 
       eachDate(`${ym}-01`, monthEnd, (d) => {
         const sched = scheduleFor(u, d, shifts, office);
@@ -220,7 +232,8 @@ export function buildPayroll(
             const hours = Math.max(0, (Date.parse(pulang.clockInTime) - Date.parse(masuk.clockInTime)) / 3600e3);
             if (!isNaN(hours)) {
               row.jamKerja += hours;
-              if (!sched.workday) row.jamLembur += hours;
+              // hari libur dengan pengajuan lembur memakai jam pengajuan, jangan dihitung dua kali
+              if (!sched.workday && !overtimeOn.has(d)) row.jamLembur += hours;
             }
           }
         } else if (leave && sched.workday && counted) {
@@ -230,14 +243,6 @@ export function buildPayroll(
         }
       });
 
-      // Pengajuan lembur disetujui: "[LEMBUR] 17:00 - 20:00 (3 Jam) | ..."
-      own
-        .filter((r) => r.reason?.includes('[LEMBUR]') && r.approvalStatus === 'approved' && (r.startDate || r.date || '').startsWith(ym))
-        .forEach((r) => {
-          const h = /\(([\d.]+)\s*Jam\)/.exec(r.reason || '');
-          if (h) row.jamLembur += Number(h[1]) || 0;
-        });
-
       row.jamKerja = round1(row.jamKerja);
       row.jamLembur = round1(row.jamLembur);
       row.sisaCuti = Math.max(0, row.kuotaCuti - leaveDaysUsed(records, u.id, y, false, (d) => !scheduleFor(u, d, shifts, office).workday));
@@ -245,3 +250,53 @@ export function buildPayroll(
     })
     .sort((a, b) => a.departemen.localeCompare(b.departemen) || a.nama.localeCompare(b.nama));
 }
+
+// ================= GAJI (rupiah bulat) =================
+export interface Salary {
+  base: number;
+  allowance: number;
+}
+
+export interface PayRules {
+  alphaPerDay: number;
+  latePerEvent: number;
+  overtimePerHour: number;
+}
+
+export interface PayAmounts extends Salary {
+  overtime: number;
+  bonus: number;
+  alphaCut: number;
+  lateCut: number;
+  otherCut: number;
+  total: number;
+}
+
+export function calcPay(row: PayrollRow, s: Salary, r: PayRules, adj = { bonus: 0, otherCut: 0 }): PayAmounts {
+  const overtime = Math.round(row.jamLembur * r.overtimePerHour);
+  const alphaCut = row.alpha * r.alphaPerDay;
+  const lateCut = row.terlambat * r.latePerEvent;
+  const { bonus, otherCut } = adj;
+  return {
+    base: s.base, allowance: s.allowance, overtime, bonus, alphaCut, lateCut, otherCut,
+    total: s.base + s.allowance + overtime + bonus - alphaCut - lateCut - otherCut,
+  };
+}
+
+/** Baris rincian gaji; potongan bernilai negatif, baris nol (selain gaji pokok) disembunyikan. */
+export const payLines = (p: PayAmounts, a: PayrollRow) =>
+  [
+    { label: 'Gaji pokok', amount: p.base },
+    { label: 'Tunjangan', amount: p.allowance },
+    { label: 'Lembur (' + a.jamLembur + ' jam)', amount: p.overtime },
+    { label: 'Bonus', amount: p.bonus },
+    { label: 'Potongan alpa (' + a.alpha + ' hari)', amount: -p.alphaCut },
+    { label: 'Potongan telat (' + a.terlambat + ' kali)', amount: -p.lateCut },
+    { label: 'Potongan lain', amount: -p.otherCut },
+  ].filter((l, i) => i === 0 || l.amount !== 0);
+
+export const rupiah = (n: number) => (n < 0 ? '-' : '') + 'Rp ' + String(Math.abs(n)).replace(/\B(?=(\d{3})+$)/g, '.');
+
+const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+/** 'YYYY-MM' -> 'Desember 2026' */
+export const monthLabel = (ym: string) => MONTHS[Number(ym.slice(5)) - 1] + ' ' + ym.slice(0, 4);

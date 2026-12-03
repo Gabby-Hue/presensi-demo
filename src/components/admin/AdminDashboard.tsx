@@ -24,6 +24,7 @@ import { AdminEmployeeRecap } from './AdminEmployeeRecap';
 import { AdminApprovalQueue } from './AdminApprovalQueue';
 import { AdminDepartmentReport } from './AdminDepartmentReport';
 import { AdminShiftManager } from './AdminShiftManager';
+import { AdminPayroll } from './AdminPayroll';
 import { NotificationBell } from '../ui/NotificationBell';
 import { AdminSwapApprovals } from './AdminSwapApprovals';
 import { AdminInsights } from './AdminInsights';
@@ -48,7 +49,7 @@ interface AdminDashboardProps {
   onPressProfile?: () => void;
 }
 
-type TabKey = 'companies' | 'monitoring' | 'report' | 'geofence' | 'departments' | 'employees' | 'shifts' | 'approval';
+type TabKey = 'companies' | 'monitoring' | 'report' | 'geofence' | 'departments' | 'employees' | 'shifts' | 'payroll' | 'approval';
 
 const TABS: Array<{
   key: TabKey;
@@ -64,6 +65,7 @@ const TABS: Array<{
   { key: 'departments', label: 'Departemen', icon: 'grid', branchOnly: true },
   { key: 'employees', label: 'Kelola Karyawan', icon: 'user-plus', branchOnly: true },
   { key: 'shifts', label: 'Shift Kerja', icon: 'clock', branchOnly: true },
+  { key: 'payroll', label: 'Payroll', icon: 'credit-card', branchOnly: true },
   { key: 'approval', label: 'Persetujuan', icon: 'inbox', branchOnly: true },
 ];
 
@@ -240,6 +242,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     },
     employees: { title: 'Kelola Karyawan', sub: 'Akun dan perangkat karyawan cabang' },
     shifts: { title: 'Shift Kerja', sub: 'Buat shift dan atur karyawan masuk shift yang mana' },
+    payroll: { title: 'Payroll', sub: 'Hitung gaji dari presensi dan terbitkan slip gaji' },
     approval: { title: 'Persetujuan Izin', sub: 'Pengajuan yang menunggu keputusan admin cabang' },
   };
 
@@ -700,6 +703,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       )}
       {activeTab === 'shifts' && !isSuper && (
         <AdminShiftManager currentAdmin={currentAdmin} users={users} onChanged={onRefreshUsers} />
+      )}
+
+      {activeTab === 'payroll' && !isSuper && (
+        <AdminPayroll currentAdmin={currentAdmin} users={users} offices={officeList} />
       )}
 
       {/* 5. TAB KELOLA KARYAWAN (HANYA ADMIN CABANG) */}

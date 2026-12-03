@@ -897,6 +897,8 @@ export class AttendanceService {
     endDate?: string;
     limit?: number;
     companyId?: string;
+    /** Lempar error alih-alih mengembalikan daftar kosong (payroll: kosong berarti semua alpa). */
+    strict?: boolean;
   }): Promise<AttendanceRecord[]> {
     try {
       let query = supabase.from('attendances').select('*').order('clock_in_time', { ascending: false });
@@ -928,6 +930,7 @@ export class AttendanceService {
       }
       return all.map(mapRecord);
     } catch (e) {
+      if (params?.strict) throw e;
       console.warn('getAllAttendances gagal', e);
     }
     return [];

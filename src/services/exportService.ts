@@ -3,9 +3,10 @@ import { Alert, Platform } from 'react-native';
 import { AttendanceRecord, UserProfile } from '../types/attendance';
 import { isWeekendDateString } from '../utils/dates';
 import { getHolidayName } from '../utils/holidays';
+import type { Payslip } from './payrollService';
 import { resolveMediaUrl } from '../lib/api';
 import { OfficeSettings, WorkShift } from '../types/attendance';
-import { PayrollRow, isRegularOff, lateMinutes, scheduleFor } from '../utils/payroll';
+import { PayrollRow, monthLabel, payLines, rupiah, isRegularOff, lateMinutes, scheduleFor } from '../utils/payroll';
 
 const BLUE_FILL = { patternType: 'solid', fgColor: { rgb: 'FFDCEBFF' }, bgColor: { rgb: 'FFDCEBFF' } };
 const YELLOW_FILL = { patternType: 'solid', fgColor: { rgb: 'FFFFF3CD' }, bgColor: { rgb: 'FFFFF3CD' } };
@@ -772,7 +773,52 @@ export function printAttendanceSlip(data: SlipPrintData) {
 </body>
 </html>`;
 
-  // Buka jendela print baru (pada platform Web)
+  openPrintWindow(html);
+}
+
+const esc = (s: unknown) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+/** Slip gaji final (cetak / simpan PDF). */
+export function printPayslip(slip: Payslip, companyName?: string) {
+  if (Platform.OS !== 'web') {
+    Alert.alert('Unduh Slip', 'Buka aplikasi lewat browser untuk mengunduh slip gaji sebagai PDF.');
+    return;
+  }
+  const a = slip.attendance;
+  const line = (label: string, value: string, cls = '') => `<tr class="${cls}"><td>${esc(label)}</td><td>${esc(value)}</td></tr>`;
+  const finalized = new Date(slip.finalizedAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' });
+  openPrintWindow(`<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><title>Slip Gaji - ${esc(slip.userName)} (${monthLabel(slip.month)})</title>
+<style>
+  @page { size: A4; margin: 18mm; }
+  body { font-family: "Segoe UI", Roboto, Arial, sans-serif; color: #0F172A; font-size: 13px; max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0; } h2 { font-size: 13px; margin: 24px 0 4px; } p { margin: 2px 0; color: #475569; }
+  table { width: 100%; border-collapse: collapse; } td { padding: 7px 0; border-bottom: 1px solid #E2E8F0; }
+  td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .total td { font-size: 16px; font-weight: 700; border-top: 2px solid #0F172A; border-bottom: 0; }
+</style></head><body>
+<h1>Slip Gaji ${monthLabel(slip.month)}</h1><p>${esc(companyName || 'Perusahaan')}</p>
+<h2>Karyawan</h2><p>${esc(slip.userName)}${slip.department ? ', ' + esc(slip.department) : ''}</p>
+<h2>Presensi</h2><table>
+${line('Hadir', a.hadir + ' hari (' + a.hariKerja + ' hari kerja)')}
+${line('Izin / sakit', a.izin + ' / ' + a.sakit + ' hari')}
+${line('Alpa', a.alpha + ' hari')}
+${line('Terlambat', a.terlambat + ' kali')}
+${line('Lembur', a.jamLembur + ' jam')}
+</table>
+<h2>Rincian</h2><table>
+${payLines(slip, a).map((l) => line(l.label, rupiah(l.amount))).join('')}
+${line('Gaji diterima', rupiah(slip.total), 'total')}
+</table>
+${slip.note ? '<p>Catatan: ' + esc(slip.note) + '</p>' : ''}
+<p style="margin-top:24px">Difinalkan ${finalized}</p>
+<script>window.onload = function () { setTimeout(function () { window.print(); }, 300); };</script>
+</body></html>`);
+}
+
+/** Buka jendela print baru (pada platform Web). */
+function openPrintWindow(html: string) {
   if (typeof window !== 'undefined') {
     const printWin = window.open('', '_blank');
     if (printWin) {

@@ -27,6 +27,7 @@ import { succeed, fail, select, tap } from '../../services/feedbackService';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { getInitials } from '../../utils/dates';
 import { CameraModal } from './CameraModal';
+import { PayslipList } from './PayslipList';
 
 interface ProfileScreenProps {
   user: UserProfile;
@@ -337,6 +338,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               </View>
             </View>
           </View>
+
+          {user.role === 'employee' && (
+            <View style={[styles.infoCard, { paddingVertical: 14 }]}>
+              <Text style={styles.sectionTitle}>Slip Gaji</Text>
+              <PayslipList user={user} />
+            </View>
+          )}
 
           {/* Info Pribadi — diisi sendiri oleh karyawan */}
           <View style={[styles.infoCard, { paddingVertical: 14 }]}>

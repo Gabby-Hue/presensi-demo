@@ -10,7 +10,7 @@ const out = mkdtempSync(join(tmpdir(), 'shifts-'));
 execSync(`npx tsc src/utils/payroll.ts --ignoreConfig --outDir "${out}" --rootDir src --module commonjs --target es2022 --skipLibCheck --ignoreDeprecations 6.0`, { stdio: 'inherit' });
 const req = createRequire(import.meta.url);
 const { OFF, shiftIdFor, swapOverrides, weekPattern } = req(join(out, 'utils/shifts.js'));
-const { buildPayroll, countLeaveDays, scheduleFor } = req(join(out, 'utils/payroll.js'));
+const { buildPayroll, calcPay, rupiah, countLeaveDays, scheduleFor } = req(join(out, 'utils/payroll.js'));
 
 const shifts = [
   { id: 'a', department: 'M', name: 'Pagi', startTime: '06:00', endTime: '14:00', lateDeadline: '06:30' },
@@ -42,4 +42,22 @@ assert.deepEqual(weekPattern({ shiftSchedule: { 1: 'terhapus', 2: OFF } }, shift
 assert.equal(countLeaveDays('2026-11-30', '2026-12-06', false, (d) => !work(u, d)), 6);
 // 1-7 Des, hari ini 8 Des: alpha 6, Rabu tidak dihitung
 assert.equal(buildPayroll([u], [], shifts, [], '2026-12', '2026-12-08')[0].alpha, 6);
+
+// Lembur di hari libur dengan pengajuan disetujui: pakai jam pengajuan (3), bukan 3 + 8
+const rec = (x) => ({ userId: 'u', approvalStatus: 'approved', date: '2026-12-02', ...x });
+const recs = [
+  rec({ sessionType: 'masuk', clockInTime: '2026-12-02T01:00:00Z' }),
+  rec({ sessionType: 'pulang', clockInTime: '2026-12-02T09:00:00Z' }),
+];
+const ot = rec({ type: 'izin_sakit', sessionType: 'izin_sakit', startDate: '2026-12-02', reason: '[LEMBUR] 08:00 - 11:00 (3 Jam) | x' });
+const hours = (r) => buildPayroll([u], r, shifts, [], '2026-12', '2026-12-08')[0].jamLembur;
+assert.equal(hours(recs), 8);
+assert.equal(hours([...recs, ot]), 3);
+assert.equal(hours([{ ...ot, approvalStatus: 'pending' }]), 0);
+
+const pay = calcPay({ jamLembur: 2.5, alpha: 1, terlambat: 2 }, { base: 5000000, allowance: 500000 },
+  { alphaPerDay: 200000, latePerEvent: 25000, overtimePerHour: 30001 }, { bonus: 100000, otherCut: 300000 });
+assert.equal(pay.overtime, 75003);
+assert.equal(pay.total, 5000000 + 500000 + 75003 + 100000 - 200000 - 50000 - 300000);
+assert.equal(rupiah(-1250000), '-Rp 1.250.000');
 console.log('OK');
