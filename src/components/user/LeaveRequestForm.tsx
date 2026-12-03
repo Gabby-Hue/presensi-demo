@@ -19,6 +19,7 @@ import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { select } from '../../services/feedbackService';
 import { todayWIB } from '../../utils/dates';
+import { formatTimeInput, overtimeHours } from '../../utils/time';
 import { DEFAULT_PROJECTS } from '../../services/activityService';
 import { checkLeaveQuota } from '../../utils/payroll';
 
@@ -199,15 +200,11 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
     }
 
     if (leaveCategory === 'lembur') {
-      const partsS = overtimeStart.split(':').map(Number);
-      const partsE = overtimeEnd.split(':').map(Number);
-      const minS = (partsS[0] || 0) * 60 + (partsS[1] || 0);
-      const minE = (partsE[0] || 0) * 60 + (partsE[1] || 0);
-      if (minE <= minS) {
-        Alert.alert('Jam Tidak Valid', 'Jam selesai lembur harus lebih besar dari jam mulai.');
+      const hours = overtimeHours(overtimeStart, overtimeEnd);
+      if (!hours) {
+        Alert.alert('Jam Tidak Valid', 'Isi jam lembur dengan format HH:MM, contoh 17:00, dan jam selesai harus setelah jam mulai.');
         return;
       }
-      const hours = Math.max(0.5, Math.round(((minE - minS) / 60) * 10) / 10);
       const fullReason = `[LEMBUR] ${overtimeStart} - ${overtimeEnd} (${hours} Jam) | ${reason.trim()}`;
 
       onSubmit({
@@ -316,7 +313,9 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
                     <TextInput
                       style={styles.otTimeInput}
                       value={overtimeStart}
-                      onChangeText={setOvertimeStart}
+                      onChangeText={(t) => setOvertimeStart(formatTimeInput(t))}
+                      keyboardType="number-pad"
+                      maxLength={5}
                       placeholder="17:00"
                       placeholderTextColor={colors.faint}
                     />
@@ -329,7 +328,9 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
                     <TextInput
                       style={styles.otTimeInput}
                       value={overtimeEnd}
-                      onChangeText={setOvertimeEnd}
+                      onChangeText={(t) => setOvertimeEnd(formatTimeInput(t))}
+                      keyboardType="number-pad"
+                      maxLength={5}
                       placeholder="20:00"
                       placeholderTextColor={colors.faint}
                     />
@@ -370,11 +371,7 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
 
                 {/* Badge Estimasi Jam */}
                 {(() => {
-                  const partsS = overtimeStart.split(':').map(Number);
-                  const partsE = overtimeEnd.split(':').map(Number);
-                  const minS = (partsS[0] || 0) * 60 + (partsS[1] || 0);
-                  const minE = (partsE[0] || 0) * 60 + (partsE[1] || 0);
-                  const estHours = Math.max(0, Math.round(((minE - minS) / 60) * 10) / 10);
+                  const estHours = overtimeHours(overtimeStart, overtimeEnd) ?? 0;
                   return (
                     <View style={styles.otEstimateBanner}>
                       <Feather name="zap" size={14} color="#B45309" style={{ marginRight: 6 }} />

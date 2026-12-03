@@ -1,7 +1,7 @@
 // Tes logika jadwal shift & libur. Jalankan: node scripts/test-shifts.mjs
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -70,4 +70,15 @@ assert.equal(periodAt('month', '2028-02-10').end, '2028-02-29');
 assert.equal(addMonths('2026-12', 1), '2027-01');
 assert.equal(isPeriodValid({ mode: 'range', start: '2026-12-05', end: '2026-12-01' }), false);
 assert.equal(isPeriodValid({ mode: 'day', start: '2026-02-30', end: '2026-02-30' }), false);
+
+// Jam lembur: ketikan ngawur ditolak
+const { overtimeHours } = req(join(out, 'utils/time.js'));
+assert.equal(overtimeHours('17:00', '20:00'), 3);
+assert.equal(overtimeHours('17:00', '17:10'), 0.5);
+for (const [s, e] of [['17170000', '20190000'], ['17:00', '17:00'], ['20:00', '17:00'], ['17:00', '25:00'], ['', '']]) assert.equal(overtimeHours(s, e), null);
+
+// Libur nasional di database harus sama dengan di aplikasi
+const { INDONESIAN_HOLIDAYS } = req(join(out, 'utils/holidays.js'));
+const sql = readFileSync('supabase/migrations/20261203180000_attendance_integrity.sql', 'utf8');
+assert.deepEqual([...sql.matchAll(/\('(\d{4}-\d\d-\d\d)'\)/g)].map((m) => m[1]).sort(), Object.keys(INDONESIAN_HOLIDAYS).sort());
 console.log('OK');

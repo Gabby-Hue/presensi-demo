@@ -69,7 +69,8 @@ try {
 
   // Karyawan
   const eA = await login(empA.email, 'awal123');
-  const today = new Date().toISOString().slice(0, 10);
+  const day = (n) => new Date(Date.now() + 7 * 3600e3 + n * 86400e3).toISOString().slice(0, 10); // WIB
+  const today = day(0);
   const att = { user_name: 'ZZ', user_email: empA.email, type: 'luring', session_type: 'masuk', status: 'hadir', date: today };
   const { error: ae } = await eA.from('attendances').insert({ ...att, user_id: empA.id, company_id: cA.id });
   check('karyawan A absen masuk', !ae, ae?.message);
@@ -83,6 +84,40 @@ try {
   check('karyawan B tidak lihat absen PT A', attB.length === 0, `${attB.length} baris`);
   const { data: seeA } = await sA.from('attendances').select('id').eq('user_id', empA.id);
   check('admin A lihat absen karyawan A', seeA.length === 1, `${seeA.length} baris`);
+
+  // Integritas data gaji
+  const mine = { ...att, user_id: empA.id, company_id: cA.id };
+  const req = { ...mine, type: 'izin_sakit', session_type: 'izin_sakit', status: 'izin', approval_status: 'pending' };
+  const tryIns = async (row) => (await eA.from('attendances').insert(row)).error?.message;
+  const denied = async (name, p) => { const m = await p; check('karyawan TIDAK bisa ' + name, !!m, m); };
+  const allowed = async (name, p) => { const m = await p; check('karyawan bisa ' + name, !m, m); };
+  await denied('absen tanggal lampau', tryIns({ ...mine, date: day(-20) }));
+  await denied('absen kemarin tanpa shift malam', tryIns({ ...mine, date: day(-1) }));
+  await denied('absen tanggal besok', tryIns({ ...mine, date: day(1) }));
+  await allowed('absen pulang', tryIns({ ...mine, session_type: 'pulang', clock_in_time: '2020-01-01T00:00:00Z' }));
+  const { data: out } = await eA.from('attendances').select('clock_in_time').eq('user_id', empA.id).eq('session_type', 'pulang').single();
+  check('jam absen memakai jam server', Math.abs(Date.parse(out.clock_in_time) - Date.now()) < 120e3, out.clock_in_time);
+  for (const col of [{ created_at: new Date().toISOString() }, { work_minutes: 60 }, { department: 'X' }, { full_name: 'X' }, { leave_quota: 99 }])
+    await denied('ubah ' + Object.keys(col)[0], eA.from('profiles').update(col).eq('id', empA.id).then((x) => x.error?.message));
+  const ot = (t) => tryIns({ ...req, start_date: today, end_date: today, reason: '[LEMBUR] ' + t + ' | x' });
+  await denied('lembur jam ngawur', ot('17170000 - 20190000 (3020000 Jam)'));
+  await denied('lembur jumlah jam palsu', ot('17:00 - 18:00 (9 Jam)'));
+  await allowed('lembur wajar', ot('17:00 - 19:30 (2.5 Jam)'));
+  const leave = (a, b, reason = '[IZIN] x', status = 'izin') => tryIns({ ...req, status, start_date: a, end_date: b, reason });
+  await denied('izin melebihi kuota', leave(day(10), day(55)));
+  await denied('izin setengah hari untuk banyak tanggal', leave(day(10), day(14), '[IZIN - SETENGAH HARI (PAGI)] x'));
+  await allowed('izin sakit panjang (tanpa kuota)', leave(day(10), day(55), '[SAKIT] x', 'sakit'));
+  await allowed('izin dalam kuota', leave(day(60), day(66)));
+  const seed = async (a, b) => (await sA.from('attendances').insert({ ...req, approval_status: 'approved', start_date: a, end_date: b, reason: '[IZIN] x' }).select('id').single()).data.id;
+  const del = (id) => eA.from('attendances').delete().eq('id', id).then((x) => x.error?.message);
+  const past = await seed(day(-5), day(-4)), running = await seed(day(-2), day(3)), future = await seed(day(70), day(70));
+  await denied('hapus izin yang sudah dijalani', del(past));
+  await denied('hapus izin yang sedang berjalan', del(running));
+  const cut = (d) => eA.from('attendances').update({ end_date: d }).eq('id', running).then((x) => x.error?.message);
+  await denied('memperpanjang izin', cut(day(9)));
+  await denied('memotong izin mundur ke hari yang sudah lewat', cut(day(-2)));
+  await allowed('mengakhiri izin lebih awal', cut(day(-1)));
+  await allowed('membatalkan izin yang belum mulai', del(future));
 
   // Storage
   const path = `zztest/${stamp}.txt`;

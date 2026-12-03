@@ -590,7 +590,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     closeAppDialog();
     setSubmitting(true);
     try {
-      const res = await AttendanceService.cancelLeave(leaveId, todayStr, { full: true });
+      const res = await AttendanceService.cancelLeave(leaveId, todayStr);
       if (res.success) {
         if (onRefreshData) await onRefreshData();
         else if (onUpdateUser) onUpdateUser(user);

@@ -20,6 +20,13 @@ export function addMinutes(t: string, minutes: number): string {
   return String(Math.floor(total / 60)).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0');
 }
 
+/** Jam lembur dari dua HH:MM di hari yang sama (minimal 0,5). Null bila format salah atau jam selesai tidak setelah jam mulai. */
+export function overtimeHours(start: string, end: string): number | null {
+  if (!isCompleteTime(start) || !isCompleteTime(end) || end <= start) return null;
+  const min = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+  return Math.max(0.5, Math.round((min(end) - min(start)) / 6) / 10);
+}
+
 /**
  * Jam masuk baru: kembalikan jam masuk terformat + saran batas telat (+30 mnt) & jam pulang (+8 jam)
  * bila jam masuk sudah lengkap. Admin tetap bisa mengubah saran itu setelahnya.
