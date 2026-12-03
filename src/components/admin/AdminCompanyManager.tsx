@@ -185,7 +185,7 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
     }
   };
 
-  const admins = users.filter((u) => u.role === 'admin' || u.role === 'superadmin');
+  const admins = users.filter((u) => u.role === 'admin');
 
   return (
     <View style={{ gap: 14 }}>
@@ -196,7 +196,7 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
         ) : (
           companies.map((c) => {
             const staff = users.filter((u) => (u.companyId ?? '') === c.id && u.role === 'employee').length;
-            const adm = users.filter((u) => (u.companyId ?? '') === c.id && (u.role === 'admin' || u.role === 'superadmin')).length;
+            const adm = admins.filter((u) => (u.companyId ?? '') === c.id).length;
             return (
               <View key={c.id} style={styles.row}>
                 <View style={styles.iconBadge}>
@@ -265,51 +265,46 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
       </Card>
 
       {/* 3. DAFTAR ADMIN CABANG AKTIF */}
-      <Card title={`Daftar Admin Cabang (${admins.length})`} subtitle="Superadmin pusat dan seluruh admin tiap cabang PT" icon="users">
+      <Card title={`Daftar Admin Cabang (${admins.length})`} subtitle="Admin penanggung jawab tiap cabang PT" icon="users">
+        {admins.length === 0 && <Text style={styles.muted}>Belum ada admin cabang.</Text>}
         {admins.map((a) => {
-          const isMe = a.id === currentAdmin.id;
           return (
             <View key={a.id} style={styles.adminCardRow}>
               <View style={styles.avatar}>
                 <Text style={styles.avatarText}>{a.fullName.substring(0, 2).toUpperCase()}</Text>
               </View>
               <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Text style={styles.rowTitle}>{a.fullName}</Text>
-                  {isMe && <Text style={styles.meBadge}>Anda</Text>}
-                </View>
+                <Text style={styles.rowTitle}>{a.fullName}</Text>
                 <Text style={styles.rowEmail}>{a.email}</Text>
                 <Text style={styles.rowSub}>
-                  {a.role === 'superadmin' ? 'Superadmin Pusat' : 'Admin Cabang'} • {a.companyName || 'Holding'}
+                  Admin Cabang • {a.companyName || 'Belum ada PT'}
                 </Text>
               </View>
 
-              {!isMe && a.role !== 'superadmin' && (
-                <View style={{ flexDirection: 'row', gap: 6 }}>
-                  <TouchableOpacity
-                    style={styles.actionIconBtn}
-                    onPress={() => {
-                      select();
-                      setResetAdminTarget(a);
-                      setNewPassword('');
-                      setShowNewPassword(false);
-                    }}
-                    hitSlop={10}
-                  >
-                    <Feather name="edit-2" size={16} color={colors.primary} />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.actionIconBtnDanger}
-                    onPress={() => {
-                      select();
-                      setDeleteAdminTarget(a);
-                    }}
-                    hitSlop={10}
-                  >
-                    <Feather name="trash-2" size={16} color={colors.danger} />
-                  </TouchableOpacity>
-                </View>
-              )}
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <TouchableOpacity
+                  style={styles.actionIconBtn}
+                  onPress={() => {
+                    select();
+                    setResetAdminTarget(a);
+                    setNewPassword('');
+                    setShowNewPassword(false);
+                  }}
+                  hitSlop={10}
+                >
+                  <Feather name="edit-2" size={16} color={colors.primary} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.actionIconBtnDanger}
+                  onPress={() => {
+                    select();
+                    setDeleteAdminTarget(a);
+                  }}
+                  hitSlop={10}
+                >
+                  <Feather name="trash-2" size={16} color={colors.danger} />
+                </TouchableOpacity>
+              </View>
             </View>
           );
         })}
@@ -417,15 +412,6 @@ const styles = StyleSheet.create({
   rowTitle: { fontSize: fontSize.sm, fontWeight: '700', color: colors.ink },
   rowEmail: { fontSize: fontSize.xs, color: colors.muted, marginTop: 1 },
   rowSub: { fontSize: 11, color: colors.primaryDark, marginTop: 2, fontWeight: '600' },
-  meBadge: {
-    fontSize: 10,
-    fontWeight: '800',
-    backgroundColor: colors.primarySoft,
-    color: colors.primaryDark,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
   iconBadge: {
     width: 36,
     height: 36,

@@ -25,7 +25,6 @@ import {
   exportRekapCSV,
   exportRekapXLSX,
   exportPayrollXLSX,
-  exportActivitiesXLSX,
 } from '../../services/exportService';
 import { Card } from '../ui/Card';
 import { Modal } from '../ui/Modal';
@@ -72,6 +71,7 @@ export const AdminDepartmentReport: React.FC<AdminDepartmentReportProps> = ({ us
     office?: string;
     department?: string;
     employeeId?: string;
+    kind?: 'attendance' | 'activity';
   }>({});
 
   // Accordion Expand/Collapse Per Departemen
@@ -243,17 +243,18 @@ export const AdminDepartmentReport: React.FC<AdminDepartmentReportProps> = ({ us
 
   const openBackupModal = (
     scope: 'all' | 'office' | 'department' | 'employee' = 'all',
-    target?: string
+    target?: string,
+    kind: 'attendance' | 'activity' = 'attendance'
   ) => {
     select();
     if (scope === 'department') {
-      setBackupConfig({ scope: 'department', department: target });
+      setBackupConfig({ kind, scope: 'department', department: target });
     } else if (scope === 'employee') {
-      setBackupConfig({ scope: 'employee', employeeId: target });
+      setBackupConfig({ kind, scope: 'employee', employeeId: target });
     } else if (scope === 'office') {
-      setBackupConfig({ scope: 'office', office: target });
+      setBackupConfig({ kind, scope: 'office', office: target });
     } else {
-      setBackupConfig({ scope: 'all' });
+      setBackupConfig({ kind, scope: 'all' });
     }
     setBackupModalVisible(true);
   };
@@ -335,35 +336,12 @@ export const AdminDepartmentReport: React.FC<AdminDepartmentReportProps> = ({ us
     setSelectedStaff(user);
     setLoadingActivities(true);
     try {
-      const allActs = await fetchActivities();
-      // Filter aktivitas untuk user ini
-      const userActs = allActs.filter((a) => String(a.userId) === String(user.id));
-      setStaffActivities(userActs);
+      setStaffActivities(await fetchActivities({ user_id: user.id }));
     } catch (err) {
       console.warn('Gagal memuat log kegiatan staf:', err);
     } finally {
       setLoadingActivities(false);
     }
-  };
-
-  // Unduh XLSX Rekap Kegiatan Pribadi Staf
-  const exportStaffActivitiesXLSX = () => {
-    if (!selectedStaff || !guardWeb('Export Kegiatan')) return;
-    const rows = staffActivities.map((act) => ({
-      userName: selectedStaff.fullName,
-      activityDate: act.activityDate,
-      startTime: act.startTime,
-      endTime: act.endTime,
-      durationHours: Math.round(((act.durationMinutes || 0) / 60) * 10) / 10,
-      description: act.description,
-      photoUrl: act.photoUrl,
-      locationAddress: act.locationAddress,
-      latitude: act.latitude,
-      longitude: act.longitude,
-    }));
-    const cleanName = (selectedStaff.fullName || 'karyawan').toLowerCase().replace(/\s+/g, '-');
-    exportActivitiesXLSX(rows, `rekap-kegiatan-${cleanName}-${stamp}.xlsx`);
-    succeed();
   };
 
   const openGoogleMaps = (lat?: number | null, lng?: number | null) => {
@@ -391,6 +369,11 @@ export const AdminDepartmentReport: React.FC<AdminDepartmentReportProps> = ({ us
             >
               <Feather name="download" size={13} color="#FFFFFF" style={{ marginRight: 6 }} />
               <Text style={styles.backupHeaderBtnText}>Rekap & Ekspor Presensi</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.exportAllBtn} onPress={() => openBackupModal('all', undefined, 'activity')} activeOpacity={0.8}>
+              <Feather name="clipboard" size={14} color={colors.primaryDark} style={{ marginRight: 6 }} />
+              <Text style={styles.exportAllText}>Ekspor Kegiatan</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -625,16 +608,18 @@ export const AdminDepartmentReport: React.FC<AdminDepartmentReportProps> = ({ us
                   Divisi: {selectedStaff.department || 'None'} • {selectedStaff.email}
                 </Text>
               </View>
-              {staffActivities.length > 0 && (
-                <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={exportStaffActivitiesXLSX}
-                  style={styles.modalExportBtn}
-                >
-                  <Feather name="download" size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
-                  <Text style={styles.modalExportBtnText}>Unduh XLSX</Text>
-                </TouchableOpacity>
-              )}
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => {
+                  const id = selectedStaff.id;
+                  setSelectedStaff(null);
+                  openBackupModal('employee', id, 'activity');
+                }}
+                style={styles.modalExportBtn}
+              >
+                <Feather name="download" size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
+                <Text style={styles.modalExportBtnText}>Ekspor</Text>
+              </TouchableOpacity>
             </View>
           )}
 
@@ -792,6 +777,7 @@ export const AdminDepartmentReport: React.FC<AdminDepartmentReportProps> = ({ us
         departments={allDepartments}
         offices={officeList}
         shifts={shiftList}
+        kind={backupConfig.kind}
         initialScope={backupConfig.scope}
         initialOffice={backupConfig.office}
         initialDepartment={backupConfig.department}

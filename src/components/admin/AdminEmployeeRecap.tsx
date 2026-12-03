@@ -20,6 +20,8 @@ import { swapOverrides } from '../../utils/shifts';
 import { printAttendanceSlip, buildRekap, exportRekapXLSX } from '../../services/exportService';
 import { LeaveDetailModal } from './LeaveDetailModal';
 import { Badge } from '../ui/Badge';
+import { PeriodPicker } from '../ui/PeriodPicker';
+import { Period, inPeriod, isPeriodValid, periodAt, periodLabel, periodSlug } from '../../utils/period';
 import { colors, fontSize, radius, spacing } from '../../theme';
 
 interface AdminEmployeeRecapProps {
@@ -41,6 +43,8 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
   const [month, setMonth] = useState(now.getMonth());
   const [day, setDay] = useState<number | null>(null);
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [pickPeriod, setPickPeriod] = useState(false);
+  const [period, setPeriod] = useState<Period>(() => periodAt('week', todayWIB()));
   const [shifts, setShifts] = useState<WorkShift[]>([]);
   const [offices, setOffices] = useState<OfficeSettings[]>([]);
   const [overrides, setOverrides] = useState<Record<string, string | null>>({});
@@ -145,15 +149,10 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
     exportRekapXLSX(rows, `rekap-bulanan-${cleanName}-${monthKey}.xlsx`);
   };
 
-  const handleExportWeekExcel = () => {
-    if (!employee) return;
-    const currentToday = todayWIB();
-    const startDateObj = new Date(Date.now() - 6 * 24 * 3600 * 1000);
-    const startStr = todayWIB(startDateObj);
-    const weekRecords = records.filter((r) => r.date >= startStr && r.date <= currentToday);
-    const rows = buildRekap([schedEmployee!], weekRecords, undefined, { shifts, offices });
-    exportRekapXLSX(rows, `rekap-mingguan-${cleanName}-${startStr}-sd-${currentToday}.xlsx`);
-  };
+  const periodRows =
+    pickPeriod && schedEmployee && isPeriodValid(period)
+      ? buildRekap([schedEmployee], records, undefined, { shifts, offices }).filter((r) => inPeriod(period, r.tanggalISO))
+      : [];
 
   const handleExportDayExcel = () => {
     if (!employee || !dayKey) return;
@@ -246,14 +245,34 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
 
                 <TouchableOpacity
                   activeOpacity={0.8}
-                  onPress={handleExportWeekExcel}
+                  onPress={() => setPickPeriod((v) => !v)}
+                  accessibilityState={{ expanded: pickPeriod }}
                   style={styles.actionMiniBtn}
                   accessibilityRole="button"
                 >
                   <Feather name="calendar" size={13} color={colors.primaryDark} style={{ marginRight: 6 }} />
-                  <Text style={styles.actionMiniBtnText}>Excel 7 Hari</Text>
+                  <Text style={styles.actionMiniBtnText}>Excel Periode</Text>
                 </TouchableOpacity>
               </View>
+
+              {pickPeriod && (
+                <View style={styles.periodBox}>
+                  <PeriodPicker value={period} onChange={setPeriod} />
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    disabled={!periodRows.length}
+                    onPress={() => exportRekapXLSX(periodRows, `rekap-presensi-${cleanName}-${periodSlug(period)}.xlsx`)}
+                    style={[styles.actionMiniBtn, { flex: undefined }, !periodRows.length && { opacity: 0.5 }]}
+                    accessibilityRole="button"
+                  >
+                    <Feather name="download" size={13} color={colors.primaryDark} style={{ marginRight: 6 }} />
+                    <Text style={styles.actionMiniBtnText}>
+                      {periodRows.length ? 'Unduh ' + periodRows.length + ' hari' : 'Tidak ada data'}
+                    </Text>
+                  </TouchableOpacity>
+                  <Text style={styles.dayEmpty}>{periodLabel(period)}</Text>
+                </View>
+              )}
 
               <MonthAttendanceCalendar
                 attendances={records}
@@ -482,6 +501,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: 2,
   },
+  periodBox: { gap: 10, padding: 12, marginBottom: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surfaceSoft },
   actionGridRow: {
     flexDirection: 'row',
     gap: 8,

@@ -10,7 +10,10 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { AttendanceRecord, OfficeSettings, UserProfile, WorkShift } from '../../types/attendance';
-import { buildRekap, exportRekapCSV, exportRekapXLSX } from '../../services/exportService';
+import { buildRekap, exportActivitiesXLSX, exportRekapCSV, exportRekapXLSX } from '../../services/exportService';
+import { ActivityRecord, fetchActivities } from '../../services/activityService';
+import { PeriodPicker } from '../ui/PeriodPicker';
+import { Period, inPeriod, isPeriodValid, periodAt, periodLabel, periodSlug } from '../../utils/period';
 import { todayWIB } from '../../utils/dates';
 import { colors, fontSize, neoShadow, radius, spacing } from '../../theme';
 import { select, succeed, tap } from '../../services/feedbackService';
@@ -27,17 +30,12 @@ export interface AdminBackupModalProps {
   initialOffice?: string;
   initialDepartment?: string;
   initialEmployeeId?: string;
-  initialTimeRange?: TimeRangeType;
+  /** Data yang diekspor: presensi (default) atau log kegiatan. */
+  kind?: 'attendance' | 'activity';
 }
 
-type TimeRangeType = 'daily' | 'weekly' | 'monthly' | 'all';
 type ScopeType = 'all' | 'office' | 'department' | 'employee';
 type StatusFilterType = 'all' | 'hadir' | 'izin_sakit';
-
-const MONTH_NAMES = [
-  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
-];
 
 export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
   visible,
@@ -51,15 +49,29 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
   initialOffice,
   initialDepartment,
   initialEmployeeId,
-  initialTimeRange,
+  kind = 'attendance',
 }) => {
-  const now = new Date();
-  const currentToday = todayWIB(now);
+  const isActivity = kind === 'activity';
 
-  const [timeRange, setTimeRange] = useState<TimeRangeType>(initialTimeRange || 'daily');
-  const [dailyDate, setDailyDate] = useState<string>(currentToday);
-  const [selectedMonth, setSelectedMonth] = useState<number>(now.getMonth());
-  const [selectedYear, setSelectedYear] = useState<number>(now.getFullYear());
+  const [period, setPeriod] = useState<Period>(() => periodAt('week', todayWIB()));
+  const [activities, setActivities] = useState<ActivityRecord[]>([]);
+  const [loadState, setLoadState] = useState<'idle' | 'loading' | 'error'>('idle');
+
+  React.useEffect(() => {
+    if (!visible || !isActivity) return;
+    let alive = true;
+    setLoadState('loading');
+    fetchActivities()
+      .then((list) => {
+        if (!alive) return;
+        setActivities(list);
+        setLoadState('idle');
+      })
+      .catch(() => alive && setLoadState('error'));
+    return () => {
+      alive = false;
+    };
+  }, [visible, isActivity]);
 
   const [scope, setScope] = useState<ScopeType>(initialScope || 'all');
   const [selectedOffice, setSelectedOffice] = useState<string>(initialOffice || '');
@@ -73,9 +85,8 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
       if (initialOffice !== undefined) setSelectedOffice(initialOffice);
       if (initialDepartment !== undefined) setSelectedDepartment(initialDepartment);
       if (initialEmployeeId !== undefined) setSelectedEmployeeId(initialEmployeeId);
-      if (initialTimeRange) setTimeRange(initialTimeRange);
     }
-  }, [visible, initialScope, initialOffice, initialDepartment, initialEmployeeId, initialTimeRange]);
+  }, [visible, initialScope, initialOffice, initialDepartment, initialEmployeeId]);
 
   const [statusFilter, setStatusFilter] = useState<StatusFilterType>('all');
 
@@ -98,13 +109,6 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
     return Array.from(map.entries()).map(([name, color]) => ({ name, color }));
   }, [offices, records]);
 
-  const past7DaysRange = useMemo(() => {
-    const end = currentToday;
-    const startDateObj = new Date(now.getTime() - 6 * 24 * 3600 * 1000);
-    const start = todayWIB(startDateObj);
-    return { start, end };
-  }, [currentToday]);
-
   const filteredEmployees = useMemo(() => {
     if (scope === 'employee') {
       if (!selectedEmployeeId) return employeeList;
@@ -126,15 +130,6 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
   const filteredRecords = useMemo(() => {
     let result = records.filter((r) => r.approvalStatus !== 'rejected');
 
-    if (timeRange === 'daily') {
-      result = result.filter((r) => r.date === dailyDate);
-    } else if (timeRange === 'weekly') {
-      result = result.filter((r) => r.date >= past7DaysRange.start && r.date <= past7DaysRange.end);
-    } else if (timeRange === 'monthly') {
-      const monthPrefix = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}`;
-      result = result.filter((r) => (r.date || '').startsWith(monthPrefix));
-    }
-
     if (statusFilter === 'hadir') {
       result = result.filter((r) => r.status === 'hadir' && r.sessionType !== 'izin_sakit');
     } else if (statusFilter === 'izin_sakit') {
@@ -148,21 +143,27 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
     }
 
     return result;
-  }, [
-    records,
-    timeRange,
-    dailyDate,
-    past7DaysRange,
-    selectedMonth,
-    selectedYear,
-    statusFilter,
-    scope,
-    selectedOffice,
-  ]);
+  }, [records, statusFilter, scope, selectedOffice]);
 
-  const exportRows = useMemo(() => {
-    return buildRekap(filteredEmployees, filteredRecords, undefined, { shifts, offices });
-  }, [filteredEmployees, filteredRecords, shifts, offices]);
+  // Rekap dibangun dulu baru disaring: izin beberapa hari ikut terpotong tepat di batas periode.
+  const exportRows = useMemo(
+    () =>
+      isActivity || !isPeriodValid(period)
+        ? []
+        : buildRekap(filteredEmployees, filteredRecords, undefined, { shifts, offices }).filter((r) => inPeriod(period, r.tanggalISO)),
+    [isActivity, period, filteredEmployees, filteredRecords, shifts, offices]
+  );
+
+  const activityRows = useMemo(() => {
+    if (!isActivity || loadState !== 'idle' || !isPeriodValid(period)) return [];
+    const names = new Map(filteredEmployees.map((u) => [u.id, u.fullName]));
+    return activities
+      .filter((a) => names.has(a.userId) && inPeriod(period, a.activityDate))
+      .sort((a, b) => names.get(a.userId)!.localeCompare(names.get(b.userId)!) || (a.activityDate + a.startTime).localeCompare(b.activityDate + b.startTime))
+      .map((a) => ({ ...a, userName: names.get(a.userId)!, durationHours: Math.round((a.durationMinutes / 60) * 10) / 10 }));
+  }, [isActivity, loadState, period, filteredEmployees, activities]);
+
+  const rowCount = isActivity ? activityRows.length : exportRows.length;
 
   const searchedEmployees = useMemo(() => {
     if (!employeeSearchQuery.trim()) return employeeList;
@@ -173,18 +174,6 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
   }, [employeeList, employeeSearchQuery]);
 
   const getExportFileName = (extension: 'xlsx' | 'csv') => {
-    let periodSlug = '';
-    if (timeRange === 'daily') {
-      periodSlug = `harian-${dailyDate}`;
-    } else if (timeRange === 'weekly') {
-      periodSlug = `mingguan-${past7DaysRange.start}-sd-${past7DaysRange.end}`;
-    } else if (timeRange === 'monthly') {
-      const mName = MONTH_NAMES[selectedMonth].toLowerCase();
-      periodSlug = `bulanan-${mName}-${selectedYear}`;
-    } else {
-      periodSlug = 'semua-riwayat';
-    }
-
     let scopeSlug = '';
     if (scope === 'office') {
       scopeSlug = `kantor-${(selectedOffice || 'semua').toLowerCase().replace(/\s+/g, '-')}`;
@@ -197,14 +186,15 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
       scopeSlug = 'semua-karyawan';
     }
 
-    return `backup-absensi-${periodSlug}-${scopeSlug}.${extension}`;
+    return `rekap-${isActivity ? 'kegiatan' : 'presensi'}-${periodSlug(period)}-${scopeSlug}.${extension}`;
   };
 
   const handleExportXLSX = () => {
-    if (exportRows.length === 0) return;
+    if (rowCount === 0) return;
     tap();
     const fileName = getExportFileName('xlsx');
-    exportRekapXLSX(exportRows, fileName);
+    if (isActivity) exportActivitiesXLSX(activityRows, fileName);
+    else exportRekapXLSX(exportRows, fileName);
     succeed();
   };
 
@@ -228,9 +218,9 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
                 <Feather name="download" size={20} color={colors.primary} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.title}>Rekap & Ekspor Presensi</Text>
+                <Text style={styles.title}>{isActivity ? 'Ekspor Kegiatan' : 'Rekap & Ekspor Presensi'}</Text>
                 <Text style={styles.subTitle}>
-                  Unduh laporan presensi Harian, Mingguan, atau Bulanan untuk seluruh perusahaan, per divisi, atau staf perorangan
+                  Pilih periode dan karyawannya, lalu unduh sebagai Excel.
                 </Text>
               </View>
             </View>
@@ -250,152 +240,10 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
                 <Feather name="calendar" size={15} color={colors.primary} style={{ marginRight: 6 }} />
-                <Text style={styles.sectionTitle}>1. Periode Waktu Absensi</Text>
+                <Text style={styles.sectionTitle}>1. Periode</Text>
               </View>
 
-              <View style={styles.segmentedRow}>
-                <TouchableOpacity
-                  style={[styles.segmentBtn, timeRange === 'daily' && styles.segmentBtnActive]}
-                  onPress={() => {
-                    select();
-                    setTimeRange('daily');
-                  }}
-                >
-                  <Text style={[styles.segmentBtnText, timeRange === 'daily' && styles.segmentBtnTextActive]}>
-                    Harian
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.segmentBtn, timeRange === 'weekly' && styles.segmentBtnActive]}
-                  onPress={() => {
-                    select();
-                    setTimeRange('weekly');
-                  }}
-                >
-                  <Text style={[styles.segmentBtnText, timeRange === 'weekly' && styles.segmentBtnTextActive]}>
-                    Mingguan (7 Hari)
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.segmentBtn, timeRange === 'monthly' && styles.segmentBtnActive]}
-                  onPress={() => {
-                    select();
-                    setTimeRange('monthly');
-                  }}
-                >
-                  <Text style={[styles.segmentBtnText, timeRange === 'monthly' && styles.segmentBtnTextActive]}>
-                    Bulanan
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.segmentBtn, timeRange === 'all' && styles.segmentBtnActive]}
-                  onPress={() => {
-                    select();
-                    setTimeRange('all');
-                  }}
-                >
-                  <Text style={[styles.segmentBtnText, timeRange === 'all' && styles.segmentBtnTextActive]}>
-                    Semua Waktu
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              {timeRange === 'daily' && (
-                <View style={styles.detailBox}>
-                  <Text style={styles.detailBoxLabel}>Pilih Tanggal Presensi:</Text>
-                  <View style={styles.datePickerRow}>
-                    <TextInput
-                      style={styles.dateInput}
-                      value={dailyDate}
-                      onChangeText={setDailyDate}
-                      placeholder="YYYY-MM-DD"
-                      placeholderTextColor={colors.faint}
-                    />
-                    <TouchableOpacity
-                      style={[styles.quickDateBtn, dailyDate === currentToday && styles.quickDateBtnActive]}
-                      onPress={() => {
-                        tap();
-                        setDailyDate(currentToday);
-                      }}
-                    >
-                      <Feather name="clock" size={13} color={dailyDate === currentToday ? '#FFFFFF' : colors.primary} style={{ marginRight: 4 }} />
-                      <Text style={[styles.quickDateBtnText, dailyDate === currentToday && styles.quickDateBtnTextActive]}>
-                        Hari Ini
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              )}
-
-              {timeRange === 'weekly' && (
-                <View style={styles.detailBox}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <Feather name="info" size={14} color={colors.primary} style={{ marginRight: 6 }} />
-                    <Text style={styles.detailNotice}>
-                      Mencakup 7 hari kerja terakhir: <Text style={styles.boldText}>{past7DaysRange.start}</Text> s/d <Text style={styles.boldText}>{past7DaysRange.end}</Text>
-                    </Text>
-                  </View>
-                </View>
-              )}
-
-              {timeRange === 'monthly' && (
-                <View style={styles.detailBox}>
-                  <View style={styles.yearRow}>
-                    <Text style={styles.detailBoxLabel}>Tahun: {selectedYear}</Text>
-                    <View style={{ flexDirection: 'row', gap: 6 }}>
-                      <TouchableOpacity
-                        style={styles.yearStepBtn}
-                        onPress={() => {
-                          tap();
-                          setSelectedYear((y) => y - 1);
-                        }}
-                      >
-                        <Feather name="chevron-left" size={14} color={colors.ink} />
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.yearStepBtn}
-                        onPress={() => {
-                          tap();
-                          setSelectedYear((y) => y + 1);
-                        }}
-                      >
-                        <Feather name="chevron-right" size={14} color={colors.ink} />
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-
-                  <View style={styles.monthsGrid}>
-                    {MONTH_NAMES.map((name, idx) => {
-                      const isActive = selectedMonth === idx;
-                      return (
-                        <TouchableOpacity
-                          key={name}
-                          style={[styles.monthPill, isActive && styles.monthPillActive]}
-                          onPress={() => {
-                            select();
-                            setSelectedMonth(idx);
-                          }}
-                        >
-                          <Text style={[styles.monthPillText, isActive && styles.monthPillTextActive]}>
-                            {name.slice(0, 3)}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-              )}
-
-              {timeRange === 'all' && (
-                <View style={styles.detailBox}>
-                  <Text style={styles.detailNotice}>
-                    Mengekspor seluruh riwayat presensi yang tersimpan di sistem tanpa batas tanggal.
-                  </Text>
-                </View>
-              )}
+              <PeriodPicker value={period} onChange={setPeriod} />
             </View>
 
             <View style={styles.section}>
@@ -417,20 +265,22 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
                   </Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={[styles.segmentBtn, scope === 'office' && styles.segmentBtnActive]}
-                  onPress={() => {
-                    select();
-                    setScope('office');
-                    if (!selectedOffice && officeOptions.length > 0) {
-                      setSelectedOffice(officeOptions[0].name);
-                    }
-                  }}
-                >
-                  <Text style={[styles.segmentBtnText, scope === 'office' && styles.segmentBtnTextActive]}>
-                    Per Cabang
-                  </Text>
-                </TouchableOpacity>
+                {!isActivity && (
+                  <TouchableOpacity
+                    style={[styles.segmentBtn, scope === 'office' && styles.segmentBtnActive]}
+                    onPress={() => {
+                      select();
+                      setScope('office');
+                      if (!selectedOffice && officeOptions.length > 0) {
+                        setSelectedOffice(officeOptions[0].name);
+                      }
+                    }}
+                  >
+                    <Text style={[styles.segmentBtnText, scope === 'office' && styles.segmentBtnTextActive]}>
+                      Per Cabang
+                    </Text>
+                  </TouchableOpacity>
+                )}
 
                 <TouchableOpacity
                   style={[styles.segmentBtn, scope === 'department' && styles.segmentBtnActive]}
@@ -562,6 +412,7 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
               )}
             </View>
 
+            {!isActivity && (
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
                 <Feather name="check-square" size={15} color={colors.primary} style={{ marginRight: 6 }} />
@@ -606,6 +457,7 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
                 </TouchableOpacity>
               </View>
             </View>
+            )}
 
             <View style={styles.summaryCard}>
               <View style={styles.summaryTop}>
@@ -617,13 +469,7 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
                 <View style={styles.summaryItem}>
                   <Text style={styles.summaryLabel}>Periode Waktu:</Text>
                   <Text style={styles.summaryVal}>
-                    {timeRange === 'daily'
-                      ? `Harian (${dailyDate})`
-                      : timeRange === 'weekly'
-                      ? `7 Hari Terakhir (${past7DaysRange.start} s/d ${past7DaysRange.end})`
-                      : timeRange === 'monthly'
-                      ? `Bulan ${MONTH_NAMES[selectedMonth]} ${selectedYear}`
-                      : 'Seluruh Riwayat'}
+                    {periodLabel(period)}
                   </Text>
                 </View>
 
@@ -641,23 +487,27 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
                 </View>
 
                 <View style={styles.summaryItem}>
-                  <Text style={styles.summaryLabel}>Total Baris Absensi:</Text>
+                  <Text style={styles.summaryLabel}>Jumlah Data:</Text>
                   <Text
                     style={[
                       styles.summaryVal,
-                      { color: exportRows.length > 0 ? colors.success : colors.danger, fontWeight: '700' },
+                      { color: rowCount > 0 ? colors.success : colors.danger, fontWeight: '700' },
                     ]}
                   >
-                    {exportRows.length} Baris Presensi ({filteredEmployees.length} Karyawan)
+                    {rowCount} {isActivity ? 'Kegiatan' : 'Baris Presensi'} ({filteredEmployees.length} Karyawan)
                   </Text>
                 </View>
               </View>
 
-              {exportRows.length === 0 && (
+              {rowCount === 0 && (
                 <View style={styles.emptyNotice}>
                   <Feather name="alert-circle" size={14} color={colors.warning} style={{ marginRight: 6 }} />
                   <Text style={styles.emptyNoticeText}>
-                    Tidak ada catatan presensi yang cocok dengan filter di atas. Coba ubah tanggal atau target.
+                    {loadState === 'loading'
+                      ? 'Memuat data kegiatan...'
+                      : loadState === 'error'
+                      ? 'Data kegiatan gagal dimuat. Tutup lalu buka lagi.'
+                      : 'Tidak ada data di periode dan karyawan ini. Coba ubah pilihannya.'}
                   </Text>
                 </View>
               )}
@@ -666,8 +516,8 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
 
           <View style={styles.footerActions}>
             <TouchableOpacity
-              style={[styles.exportBtn, styles.xlsxBtn, exportRows.length === 0 && styles.btnDisabled]}
-              disabled={exportRows.length === 0}
+              style={[styles.exportBtn, styles.xlsxBtn, rowCount === 0 && styles.btnDisabled]}
+              disabled={rowCount === 0}
               onPress={handleExportXLSX}
               activeOpacity={0.8}
             >
@@ -675,15 +525,17 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
               <Text style={styles.xlsxBtnText}>Unduh Excel (.XLSX)</Text>
             </TouchableOpacity>
 
+            {!isActivity && (
             <TouchableOpacity
-              style={[styles.exportBtn, styles.csvBtn, exportRows.length === 0 && styles.btnDisabled]}
-              disabled={exportRows.length === 0}
+              style={[styles.exportBtn, styles.csvBtn, rowCount === 0 && styles.btnDisabled]}
+              disabled={rowCount === 0}
               onPress={handleExportCSV}
               activeOpacity={0.8}
             >
               <Feather name="file-text" size={15} color={colors.ink} style={{ marginRight: 6 }} />
               <Text style={styles.csvBtnText}>Unduh CSV</Text>
             </TouchableOpacity>
+            )}
           </View>
         </View>
       </View>
@@ -811,95 +663,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.ink,
     marginBottom: 6,
-  },
-  datePickerRow: {
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-  },
-  dateInput: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 6,
-    fontSize: fontSize.sm,
-    color: colors.ink,
-  },
-  quickDateBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-    backgroundColor: colors.primarySoft,
-  },
-  quickDateBtnActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  quickDateBtnText: {
-    fontSize: fontSize.xs,
-    fontWeight: '600',
-    color: colors.primaryDark,
-  },
-  quickDateBtnTextActive: {
-    color: '#FFFFFF',
-  },
-  detailNotice: {
-    fontSize: fontSize.xs,
-    color: colors.muted,
-  },
-  boldText: {
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  yearRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  yearStepBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  monthsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  monthPill: {
-    width: '23%',
-    paddingVertical: 6,
-    alignItems: 'center',
-    borderRadius: radius.sm,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderMuted,
-  },
-  monthPillActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  monthPillText: {
-    fontSize: fontSize.xs,
-    color: colors.ink,
-    fontWeight: '500',
-  },
-  monthPillTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
   },
   chipsWrap: {
     flexDirection: 'row',

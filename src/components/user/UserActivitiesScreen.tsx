@@ -110,8 +110,8 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
     try {
       const monthPrefix = date.slice(0, 7);
       const [dayData, monthData] = await Promise.all([
-        fetchActivities({ date }),
-        fetchActivities({ month: monthPrefix }),
+        fetchActivities({ date, user_id: user.id }),
+        fetchActivities({ month: monthPrefix, user_id: user.id }),
       ]);
       setActivities(dayData);
       setMonthActivities(monthData);
@@ -312,8 +312,12 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
     const targetId = deleteTargetId;
     setShowDeleteConfirm(false);
     setDeleteTargetId(null);
-    void succeed();
-    await deleteActivity(targetId);
+    try {
+      await deleteActivity(targetId);
+      void succeed();
+    } catch (err: any) {
+      Alert.alert('Gagal Menghapus', err?.message || 'Kegiatan gagal dihapus.');
+    }
     await loadData(selectedDate);
   };
 

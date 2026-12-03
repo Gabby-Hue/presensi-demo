@@ -17,8 +17,6 @@ export const DEFAULT_PROJECTS: ProjectOption[] = [
   { code: 'INT01', name: 'Operasional Kantor', category: 'internal' },
 ];
 
-let localMockActivities: ActivityRecord[] = [];
-
 function mapActivityRow(r: any): ActivityRecord {
   return {
     id: String(r.id),
@@ -46,32 +44,24 @@ export async function fetchActivities(params?: {
   date?: string;
   month?: string;
   user_id?: string;
-  project_code?: string;
 }): Promise<ActivityRecord[]> {
-  try {
-    let query = supabase.from('activities').select('*').order('created_at', { ascending: false });
-    if (params?.date) query = query.eq('activity_date', params.date);
-    if (params?.month) query = query.gte('activity_date', `${params.month}-01`).lte('activity_date', `${params.month}-31`);
-    if (params?.user_id) query = query.eq('user_id', params.user_id);
-    if (params?.project_code) query = query.eq('project_code', params.project_code);
+  let query = supabase.from('activities').select('*').order('activity_date', { ascending: false }).order('start_time', { ascending: false }).order('id');
+  if (params?.date) query = query.eq('activity_date', params.date);
+  if (params?.month) {
+    const [y, m] = params.month.split('-').map(Number);
+    query = query.gte('activity_date', `${params.month}-01`).lt('activity_date', new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10));
+  }
+  if (params?.user_id) query = query.eq('user_id', params.user_id);
 
-    const { data, error } = await query;
-    if (!error && Array.isArray(data)) {
-      return data.map(mapActivityRow);
-    }
-  } catch (err) {
-    console.warn('Gagal fetch activities dari Supabase, menggunakan fallback memori:', err);
+  // Supabase membatasi 1000 baris per permintaan
+  const PAGE = 1000;
+  const all: any[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await query.range(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    all.push(...(data || []));
+    if (!data || data.length < PAGE) return all.map(mapActivityRow);
   }
-
-  // Fallback memori
-  let filtered = [...localMockActivities];
-  if (params?.date) {
-    filtered = filtered.filter((a) => a.activityDate === params.date);
-  }
-  if (params?.project_code) {
-    filtered = filtered.filter((a) => a.projectCode === params.project_code);
-  }
-  return filtered;
 }
 
 export async function createActivity(payload: {
@@ -94,18 +84,18 @@ export async function createActivity(payload: {
   const endParts = payload.endTime.split(':').map(Number);
   const duration = Math.max(60, (endParts[0] * 60 + (endParts[1] || 0)) - (startParts[0] * 60 + (startParts[1] || 0)));
 
-  try {
-    const { data: { session } } = await supabase.auth.getSession();
-    const ownerId = payload.userId || session?.user?.id;
-    let userName = 'Karyawan';
-    if (ownerId) {
-      const { data: prof } = await supabase.from('profiles').select('full_name').eq('id', ownerId).maybeSingle();
-      if (prof?.full_name) userName = prof.full_name;
-    }
+  const { data: { session } } = await supabase.auth.getSession();
+  const ownerId = payload.userId || session?.user?.id;
+  if (!ownerId) throw new Error('Sesi berakhir. Silakan login ulang.');
+  const { data: prof, error: profError } = await supabase.from('profiles').select('full_name, company_id').eq('id', ownerId).single();
+  if (profError) throw new Error(profError.message);
 
-    const insertData: any = {
-      user_id: ownerId || '00000000-0000-0000-0000-000000000000',
-      user_name: userName,
+  const { data, error } = await supabase
+    .from('activities')
+    .insert({
+      user_id: ownerId,
+      user_name: prof.full_name || 'Karyawan',
+      company_id: prof.company_id, // wajib sama dengan PT karyawan (RLS)
       project_code: payload.projectCode.toUpperCase(),
       project_name: payload.projectName || payload.projectCode,
       activity_date: payload.activityDate,
@@ -119,55 +109,16 @@ export async function createActivity(payload: {
       longitude: payload.longitude ?? null,
       location_address: payload.locationAddress ?? null,
       photo_url: payload.photoUrl ?? null,
-    };
-
-    const { data, error } = await supabase.from('activities').insert(insertData).select().single();
-    if (!error && data) {
-      return mapActivityRow(data);
-    }
-    if (error && payload.userId) throw new Error(error.message);
-  } catch (err) {
-    // Input admin untuk karyawan tidak boleh "tersimpan" palsu di lokal — tampilkan errornya.
-    if (payload.userId) throw err;
-    console.warn('Gagal create activity ke Supabase, menyimpan lokal:', err);
-  }
-
-  const mock: ActivityRecord = {
-    id: `act-${Date.now()}`,
-    userId: '1',
-    userName: 'Karyawan',
-    projectCode: payload.projectCode.toUpperCase(),
-    projectName: payload.projectName || payload.projectCode,
-    activityDate: payload.activityDate,
-    startTime: payload.startTime,
-    endTime: payload.endTime,
-    durationMinutes: duration,
-    description: payload.description,
-    isOvertime: payload.isOvertime,
-    overtimeStatus: payload.overtimeStatus || 'none',
-    latitude: payload.latitude,
-    longitude: payload.longitude,
-    locationAddress: payload.locationAddress,
-    photoUrl: payload.photoUrl,
-    createdAt: new Date().toISOString(),
-  };
-
-  localMockActivities.unshift(mock);
-  return mock;
+    })
+    .select()
+    .single();
+  if (error) throw new Error('Kegiatan gagal disimpan: ' + error.message);
+  return mapActivityRow(data);
 }
 
-export async function deleteActivity(id: string): Promise<boolean> {
-  try {
-    const { error } = await supabase.from('activities').delete().eq('id', id);
-    if (!error) {
-      localMockActivities = localMockActivities.filter((a) => a.id !== id);
-      return true;
-    }
-  } catch (err) {
-    console.warn('Gagal hapus activity di Supabase, menghapus dari lokal:', err);
-  }
-  localMockActivities = localMockActivities.filter((a) => a.id !== id);
-  return true;
+export async function deleteActivity(id: string): Promise<void> {
+  const { error } = await supabase.from('activities').delete().eq('id', id);
+  if (error) throw new Error(error.message);
 }
 
 export async function fetchActivitySummary(params?: {

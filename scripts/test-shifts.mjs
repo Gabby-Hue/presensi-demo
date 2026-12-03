@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const out = mkdtempSync(join(tmpdir(), 'shifts-'));
-execSync(`npx tsc src/utils/payroll.ts --ignoreConfig --outDir "${out}" --rootDir src --module commonjs --target es2022 --skipLibCheck --ignoreDeprecations 6.0`, { stdio: 'inherit' });
+execSync(`npx tsc src/utils/payroll.ts src/utils/period.ts --ignoreConfig --outDir "${out}" --rootDir src --module commonjs --target es2022 --skipLibCheck --ignoreDeprecations 6.0`, { stdio: 'inherit' });
 const req = createRequire(import.meta.url);
 const { OFF, shiftIdFor, swapOverrides, weekPattern } = req(join(out, 'utils/shifts.js'));
 const { buildPayroll, calcPay, rupiah, countLeaveDays, scheduleFor } = req(join(out, 'utils/payroll.js'));
@@ -60,4 +60,14 @@ const pay = calcPay({ jamLembur: 2.5, alpha: 1, terlambat: 2 }, { base: 5000000,
 assert.equal(pay.overtime, 75003);
 assert.equal(pay.total, 5000000 + 500000 + 75003 + 100000 - 200000 - 50000 - 300000);
 assert.equal(rupiah(-1250000), '-Rp 1.250.000');
+
+// Minggu Senin-Minggu dipotong di batas bulan, tanpa celah atau dobel
+const { weeksOf, periodAt, periodLabel, isPeriodValid, addMonths } = req(join(out, 'utils/period.js'));
+assert.deepEqual(weeksOf('2026-12').map((w) => w.start.slice(8) + '-' + w.end.slice(8)), ['01-06', '07-13', '14-20', '21-27', '28-31']);
+assert.deepEqual(weeksOf('2026-02').map((w) => w.start.slice(8) + '-' + w.end.slice(8)), ['01-01', '02-08', '09-15', '16-22', '23-28']);
+assert.equal(periodLabel(periodAt('week', '2026-12-09')), 'Minggu ke-2 Desember 2026 (7 Des 2026 - 13 Des 2026)');
+assert.equal(periodAt('month', '2028-02-10').end, '2028-02-29');
+assert.equal(addMonths('2026-12', 1), '2027-01');
+assert.equal(isPeriodValid({ mode: 'range', start: '2026-12-05', end: '2026-12-01' }), false);
+assert.equal(isPeriodValid({ mode: 'day', start: '2026-02-30', end: '2026-02-30' }), false);
 console.log('OK');
