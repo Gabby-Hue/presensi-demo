@@ -11,7 +11,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { AttendanceService } from '../../services/attendanceService';
-import { AttendanceRecord, AuditLog, OfficeSettings, UserProfile } from '../../types/attendance';
+import { AttendanceRecord, AuditLog, OfficeSettings, ShiftSwap, UserProfile } from '../../types/attendance';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { GeofenceSettings } from './GeofenceSettings';
@@ -32,6 +32,7 @@ import { succeed, fail, select, tap } from '../../services/feedbackService';
 import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, neoShadow, radius } from '../../theme';
 import { getInitials, todayWIB } from '../../utils/dates';
+import { OFF, shiftIdFor, swapOverrides } from '../../utils/shifts';
 
 interface AdminDashboardProps {
   currentAdmin: UserProfile;
@@ -124,6 +125,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   }, [isSuper, users]);
 
+  // Karyawan yang libur shift hari ini tidak dihitung "belum hadir"
+  const [todaySwaps, setTodaySwaps] = useState<ShiftSwap[]>([]);
+  useEffect(() => {
+    AttendanceService.getShiftSwaps({ companyId: isSuper ? undefined : currentAdmin.companyId, fromDate: todayWIB(), status: ['approved'] })
+      .then(setTodaySwaps)
+      .catch(() => setTodaySwaps([]));
+  }, [isSuper, currentAdmin.companyId, users]);
+  const isShiftOff = (u: UserProfile) =>
+    shiftIdFor({ ...u, shiftOverrides: swapOverrides(todaySwaps, u.id) }, todayWIB()) === OFF;
+
   const employees = users.filter((u) => u.role === 'employee');
 
   const totalEmployees = employees.length;
@@ -149,7 +160,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const izinSakitCount = leaveUserIds.size;
 
   // 3. Karyawan Belum Hadir / OFF / Alpa
-  const unabsentEmployees = employees.filter((e) => !presentUserIds.has(e.id) && !leaveUserIds.has(e.id));
+  const notPresent = employees.filter((e) => !presentUserIds.has(e.id) && !leaveUserIds.has(e.id));
+  const unabsentEmployees = notPresent.filter((e) => !isShiftOff(e));
+  const unabsentOffIds = notPresent.filter(isShiftOff).map((e) => e.id);
+  const offCount = unabsentOffIds.length;
   const unabsentCount = unabsentEmployees.length;
 
   const presentPct = totalEmployees > 0 ? Math.min(100, Math.round((presentCount / totalEmployees) * 100)) : 0;
@@ -366,6 +380,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     .filter((a) => (a.type === 'izin_sakit' || a.sessionType === 'izin_sakit') && (!a.reason || (!a.reason.includes('[LEMBUR]') && !a.reason.includes('[TELAT'))) && a.approvalStatus !== 'rejected')
                     .map((a) => a.userId)
                 ).size;
+                const bOff = unabsentOffIds.filter((id) => bStaffIds.has(id)).length;
                 const bTotal = bStaff.length;
                 const bPct = bTotal > 0 ? Math.min(100, Math.round((bPresent / bTotal) * 100)) : 0;
                 const adminNames = bAdmins.map((a) => a.fullName).join(', ') || 'Belum ada admin ditugaskan';
@@ -399,7 +414,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </View>
                       <View style={styles.branchStatItem}>
                         <Text style={styles.branchStatLabel}>Belum Hadir</Text>
-                        <Text style={[styles.branchStatVal, { color: colors.pulang }]}>{bTotal - bPresent - bIzin} orang</Text>
+                        <Text style={[styles.branchStatVal, { color: colors.pulang }]}>{bTotal - bPresent - bIzin - bOff} orang</Text>
                       </View>
                     </View>
 
@@ -588,7 +603,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {/* Unabsent Employees Warning Banner */}
           <Card
             title={`Belum absen hari ini (${unabsentEmployees.length})`}
-            subtitle="Karyawan yang belum absen: ketuk untuk lihat rekap"
+            subtitle={'Karyawan yang belum absen: ketuk untuk lihat rekap' + (offCount ? '. ' + offCount + ' karyawan libur shift hari ini' : '')}
             icon="alert-circle"
           >
             {unabsentEmployees.length === 0 ? (

@@ -1,14 +1,14 @@
 import { AttendanceRecord, OfficeSettings, UserProfile, WorkShift } from '../types/attendance';
 import { isWeekendDateString } from './dates';
 import { isNationalHoliday } from './holidays';
-import { isOvernight, shiftIdFor, weekdayOf, withWorkMinutes } from './shifts';
+import { OFF, isOvernight, shiftIdFor, weekdayOf, withWorkMinutes } from './shifts';
 import { addMinutes } from './time';
 
 export const DEFAULT_LEAVE_QUOTA = 12;
 
 /** Jadwal kerja efektif seorang karyawan pada satu tanggal. */
 export interface DaySchedule {
-  name: string; // nama shift atau 'Jam kantor'
+  name: string; // nama shift, 'Jam kantor', atau 'Libur'
   start: string;
   end: string;
   late: string;
@@ -16,6 +16,9 @@ export interface DaySchedule {
   /** Hari kerja wajib (bukan akhir pekan/libur, atau dijadwalkan shift secara eksplisit). */
   workday: boolean;
 }
+
+/** Libur untuk karyawan jam kantor: akhir pekan & libur nasional. */
+export const isRegularOff = (date: string) => isWeekendDateString(date) || isNationalHoliday(date);
 
 type ShiftUser = Pick<UserProfile, 'shiftId' | 'shiftSchedule'> & {
   workMinutes?: number | null;
@@ -34,13 +37,13 @@ export function scheduleFor(
   // Jadwal per hari yang eksplisit memasang shift di akhir pekan/libur = hari kerja biasa, bukan lembur.
   const explicit =
     !!found && (user.shiftSchedule?.[String(weekdayOf(date))] === found.id || user.shiftOverrides?.[date] === found.id);
-  const workday = explicit || (!isWeekendDateString(date) && !isNationalHoliday(date));
+  const workday = explicit || (id !== OFF && !isRegularOff(date));
   if (shift) {
     return { name: shift.name, start: shift.startTime, end: shift.endTime, late: shift.lateDeadline, overnight: isOvernight(shift), workday };
   }
   const officeStart = office?.workStartTime || '08:00';
   return {
-    name: 'Jam kantor',
+    name: id === OFF ? 'Libur' : 'Jam kantor',
     start: officeStart,
     end: user.workMinutes ? addMinutes(officeStart, user.workMinutes) : office?.workEndTime || '17:00',
     late: office?.lateDeadline || '10:00',
@@ -83,10 +86,10 @@ function eachDate(start: string, end: string, fn: (d: string) => void) {
 
 /**
  * Hari cuti (izin, bukan sakit) yang dipakai di tahun tertentu. Setengah hari = 0,5.
- * Akhir pekan & libur nasional dalam rentang izin tidak memotong kuota.
+ * Hari libur dalam rentang izin tidak memotong kuota (isOff: libur menurut jadwal karyawan itu).
  * includePending: hitung juga pengajuan yang belum diputus (untuk mencegah pengajuan melebihi kuota).
  */
-export function leaveDaysUsed(records: AttendanceRecord[], userId: string, year: number, includePending = false): number {
+export function leaveDaysUsed(records: AttendanceRecord[], userId: string, year: number, includePending = false, isOff: (d: string) => boolean = isRegularOff): number {
   // Per tanggal unik: izin yang tumpang tindih tidak memotong kuota dua kali.
   const byDate = new Map<string, number>();
   for (const r of records) {
@@ -97,7 +100,7 @@ export function leaveDaysUsed(records: AttendanceRecord[], userId: string, year:
     if (!start || !end) continue;
     const per = isHalfDay(r) ? 0.5 : 1;
     eachDate(start, end, (d) => {
-      if (d.startsWith(String(year)) && !isWeekendDateString(d) && !isNationalHoliday(d)) {
+      if (d.startsWith(String(year)) && !isOff(d)) {
         byDate.set(d, Math.max(byDate.get(d) || 0, per));
       }
     });
@@ -116,12 +119,13 @@ export function checkLeaveQuota(
   end: string,
   halfDay: boolean,
   quota: number,
-  usedInYear: (year: number) => number
+  usedInYear: (year: number) => number,
+  isOff: (d: string) => boolean = isRegularOff
 ): string | null {
   for (let y = Number(start.slice(0, 4)); y <= Number(end.slice(0, 4)); y++) {
     const s = start > y + '-01-01' ? start : y + '-01-01';
     const e = end < y + '-12-31' ? end : y + '-12-31';
-    const need = countLeaveDays(s, e, halfDay);
+    const need = countLeaveDays(s, e, halfDay, isOff);
     const left = Math.max(0, quota - usedInYear(y));
     if (need > left) return 'Pengajuan ini butuh ' + need + ' hari di tahun ' + y + ', sisa kuota cuti Anda ' + left + ' hari. Hubungi admin bila perlu tambahan.';
   }
@@ -129,10 +133,10 @@ export function checkLeaveQuota(
 }
 
 /** Jumlah hari kerja (bukan akhir pekan/libur) dalam rentang izin, untuk validasi kuota sebelum mengajukan. */
-export function countLeaveDays(start: string, end: string, halfDay: boolean): number {
+export function countLeaveDays(start: string, end: string, halfDay: boolean, isOff: (d: string) => boolean = isRegularOff): number {
   let n = 0;
   eachDate(start, end, (d) => {
-    if (!isWeekendDateString(d) && !isNationalHoliday(d)) n += 1;
+    if (!isOff(d)) n += 1;
   });
   return halfDay ? Math.min(n, 1) * 0.5 : n;
 }
@@ -236,7 +240,7 @@ export function buildPayroll(
 
       row.jamKerja = round1(row.jamKerja);
       row.jamLembur = round1(row.jamLembur);
-      row.sisaCuti = Math.max(0, row.kuotaCuti - leaveDaysUsed(records, u.id, y));
+      row.sisaCuti = Math.max(0, row.kuotaCuti - leaveDaysUsed(records, u.id, y, false, (d) => !scheduleFor(u, d, shifts, office).workday));
       return row;
     })
     .sort((a, b) => a.departemen.localeCompare(b.departemen) || a.nama.localeCompare(b.nama));

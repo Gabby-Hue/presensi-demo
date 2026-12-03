@@ -7,16 +7,19 @@ type ShiftUser = Pick<UserProfile, 'shiftId' | 'shiftSchedule'> & {
   shiftOverrides?: Record<string, string | null>;
 };
 
+/** Nilai jadwal untuk hari libur (dipakai di tempat id shift). */
+export const OFF = 'off';
+
 /** Peta tanggal -> shift dari tukar shift yang disetujui untuk satu karyawan. */
 export function swapOverrides(
-  swaps: Array<{ status: string; swapDate: string; requesterId: string; partnerId: string; requesterShiftId?: string | null; partnerShiftId?: string | null }>,
+  swaps: Array<{ status: string; swapDate: string; requesterId: string; partnerId: string; requesterShiftId?: string | null; partnerShiftId?: string | null; requesterOff?: boolean; partnerOff?: boolean }>,
   userId: string
 ): Record<string, string | null> {
   const out: Record<string, string | null> = {};
   for (const s of swaps) {
     if (s.status !== 'approved') continue;
-    if (s.requesterId === userId) out[s.swapDate] = s.partnerShiftId ?? null;
-    else if (s.partnerId === userId) out[s.swapDate] = s.requesterShiftId ?? null;
+    if (s.requesterId === userId) out[s.swapDate] = s.partnerOff ? OFF : s.partnerShiftId ?? null;
+    else if (s.partnerId === userId) out[s.swapDate] = s.requesterOff ? OFF : s.requesterShiftId ?? null;
   }
   return out;
 }
@@ -26,7 +29,7 @@ export function withWorkMinutes(s: WorkShift, workMinutes?: number | null): Work
   return workMinutes ? { ...s, endTime: addMinutes(s.startTime, workMinutes) } : s;
 }
 
-/** Jadwal mingguan: kunci "0" (Minggu) … "6" (Sabtu) -> id shift, null = jam kantor. Hari tanpa kunci ikut shift tetap. */
+/** Jadwal mingguan: kunci "0" (Minggu) … "6" (Sabtu) -> id shift, OFF = libur, null = jam kantor. Hari tanpa kunci ikut shiftId (data lama). */
 export type ShiftSchedule = Record<string, string | null>;
 
 export const DAY_LABELS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
@@ -47,7 +50,21 @@ export function weekdayOf(dateStr: string): number {
 }
 
 /**
- * Id shift yang berlaku di tanggal itu. Bila `shifts` diberikan, entri jadwal yang menunjuk shift
+ * Pola seminggu yang benar-benar berlaku, indeks 0 (Minggu) … 6 (Sabtu): id shift, OFF, atau null = jam kantor.
+ * Sabtu/Minggu tanpa shift eksplisit = libur, sama dengan scheduleFor.
+ */
+export function weekPattern(user: Pick<UserProfile, 'shiftId' | 'shiftSchedule'>, shifts: WorkShift[]): (string | null)[] {
+  return [0, 1, 2, 3, 4, 5, 6].map((d) => {
+    const v = user.shiftSchedule?.[d];
+    if (v === OFF || (v && shifts.some((s) => s.id === v))) return v;
+    if (d === 0 || d === 6) return OFF;
+    if (v === null) return null;
+    return shifts.some((s) => s.id === user.shiftId) ? user.shiftId! : null;
+  });
+}
+
+/**
+ * Id shift (atau OFF) yang berlaku di tanggal itu. Bila `shifts` diberikan, entri jadwal yang menunjuk shift
  * yang sudah dihapus diabaikan (kembali ke shift tetap).
  */
 export function shiftIdFor(
@@ -59,13 +76,13 @@ export function shiftIdFor(
   const ov = user.shiftOverrides;
   if (ov && dateStr in ov) {
     const v = ov[dateStr];
-    if (v && (!shifts || shifts.some((s) => s.id === v))) return v;
+    if (v && (v === OFF || !shifts || shifts.some((s) => s.id === v))) return v;
   }
   const key = String(weekdayOf(dateStr));
   const sched = user.shiftSchedule;
   if (sched && key in sched) {
     const v = sched[key];
-    if (v === null || !shifts || shifts.some((s) => s.id === v)) return v;
+    if (v === null || v === OFF || !shifts || shifts.some((s) => s.id === v)) return v;
   }
   return user.shiftId ?? null;
 }

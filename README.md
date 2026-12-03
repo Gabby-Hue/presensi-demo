@@ -13,7 +13,7 @@ Aplikasi presensi modern, clean, dan responsif (Web & Mobile Expo) yang terhubun
 
 1. Buat project baru di [supabase.com](https://supabase.com).
 2. Buka menu **SQL Editor** di dashboard Supabase.
-3. Buka file `supabase_schema.sql` di proyek ini, copy seluruh isinya, dan tekan **Run**.
+3. Jalankan semua file di `supabase/migrations/` sesuai urutan nama file (paling lama dulu), copy isinya ke SQL Editor, lalu tekan **Run**.
    - Skema ini otomatis membuat semua tabel (`companies`, `departments`, `profiles`, `office_settings`, `attendances`, `audit_logs`, `activities`).
    - Otomatis membuat 3 storage bucket (`attendance-photos`, `attendance-docs`, `avatars`) dengan permission publik.
    - Otomatis membuat trigger anti-double presensi.

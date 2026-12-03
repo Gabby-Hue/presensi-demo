@@ -50,7 +50,7 @@ import { NotificationBell } from '../ui/NotificationBell';
 import { LeaderboardButton, LeaderboardModal, useLeaderboard } from './Leaderboard';
 import { addMinutes } from '../../utils/time';
 import { DEFAULT_LEAVE_QUOTA, leaveDaysUsed, lateMinutes, scheduleFor } from '../../utils/payroll';
-import { getHolidayName, isNationalHoliday } from '../../utils/holidays';
+import { getHolidayName } from '../../utils/holidays';
 import { printAttendanceSlip } from '../../services/exportService';
 import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, neoShadow, radius, spacing } from '../../theme';
@@ -177,8 +177,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   const [mySwaps, setMySwaps] = useState<ShiftSwap[]>([]);
   const loadSwaps = useCallback(() => {
     if (!hasAnyShift) return setMySwaps([]);
-    const from = todayWIB(new Date(Date.now() - 40 * 86400e3));
-    AttendanceService.getShiftSwaps({ userId: user.id, fromDate: from })
+    AttendanceService.getShiftSwaps({ userId: user.id })
       .then(setMySwaps)
       .catch(() => setMySwaps([]));
   }, [hasAnyShift, user.id]);
@@ -186,6 +185,8 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     loadSwaps();
   }, [loadSwaps]);
   const schedUser = useMemo(() => ({ ...user, shiftOverrides: swapOverrides(mySwaps, user.id) }), [user, mySwaps]);
+  // Libur menurut jadwal karyawan: libur shift, atau akhir pekan/libur nasional bila tidak dijadwalkan
+  const isOffDay = useCallback((d: string) => !scheduleFor(schedUser, d, companyShifts).workday, [schedUser, companyShifts]);
   const [nearestOffice, setNearestOffice] = useState<OfficeSettings | null>(offices[0] || null);
   const [currentCoords, setCurrentCoords] = useState<{ latitude: number; longitude: number }>({
     latitude: offices[0]?.latitude ?? -7.23707,
@@ -438,9 +439,8 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
 
   // Deteksi akhir pekan / hari libur nasional (otomatis mode lembur)
   const isTodayWeekend = isWeekendDateString(todayStr);
-  const isTodayHoliday = isNationalHoliday(todayStr);
   // Shift yang dijadwalkan eksplisit di akhir pekan/libur = hari kerja biasa, bukan lembur.
-  const isLemburDay = !scheduleFor(schedUser, todayStr, companyShifts).workday;
+  const isLemburDay = isOffDay(todayStr);
 
   // Status izin aktif hari ini (termasuk deteksi spesifik sesi setengah hari pagi / siang)
   const isHalfDayLeave = !!todayLeave?.reason && /setengah\s*hari/i.test(todayLeave.reason);
@@ -504,16 +504,20 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     return d ? d >= currentMonthStart : false;
   });
 
+  // Masuk di hari libur = lembur, tidak punya batas telat
+  const lateOf = (r: AttendanceRecord) =>
+    isOffDay(r.date) ? 0 : lateMinutes(r.clockInTime, r.date, scheduleFor(schedUser, r.date, companyShifts, nearestOffice || undefined));
+
   const onTimeCount = monthAllRecords.filter((r) => {
     if (r.sessionType !== 'masuk') return false;
     if (!r.clockInTime) return false;
-    return lateMinutes(r.clockInTime, r.date, scheduleFor(schedUser, r.date, companyShifts, nearestOffice || undefined)) === 0;
+    return lateOf(r) === 0;
   }).length;
 
   const lateCount = monthAllRecords.filter((r) => {
     if (r.sessionType !== 'masuk') return false;
     if (!r.clockInTime) return false;
-    return lateMinutes(r.clockInTime, r.date, scheduleFor(schedUser, r.date, companyShifts, nearestOffice || undefined)) > 0;
+    return lateOf(r) > 0;
   }).length;
 
   const leaveCount = monthAllRecords.filter((r) => {
@@ -533,13 +537,12 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     }
   }, [todayMasuk?.id, todayPulang?.id]);
 
-  // Tampilkan toast pengingat HANYA jika benar-benar belum absen (bukan weekend, bukan izin, dan belum masuk)
+  // Tampilkan toast pengingat HANYA jika benar-benar belum absen (bukan hari libur, bukan izin, dan belum masuk)
   useEffect(() => {
-    const isWeekend = isWeekendDateString(todayStr);
     const hasActiveLeave = !!todayLeave && todayLeave.approvalStatus !== 'rejected';
     const alreadyAttended = !!todayMasuk || !!todayPulang || !!userTodayStatus;
 
-    if (!alreadyAttended && !isWeekend && !hasActiveLeave) {
+    if (!alreadyAttended && !isLemburDay && !hasActiveLeave) {
       setToastVisible(true);
       Animated.spring(toastSlide, { toValue: 0, useNativeDriver: true }).start();
       if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -935,12 +938,12 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
       !isLemburReason &&
       !isTelatReason;
     const isMasuk = item.sessionType === 'masuk';
-    // Absen di Sabtu/Minggu atau Hari Libur Nasional = lembur (override tanggal merah)
+    // Absen di hari libur = lembur
     const isLemburWeekend =
       !isLeave &&
       !isLemburReason &&
       !isTelatReason &&
-      (isWeekendDateString(item.date) || isNationalHoliday(item.date)) &&
+      isOffDay(item.date) &&
       (item.sessionType === 'masuk' || item.sessionType === 'pulang');
 
     const logTitleText = isLemburReason || isLemburWeekend
@@ -1088,7 +1091,7 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
               <Feather name="clock" size={12} color={colors.primaryDark} style={{ marginRight: 4 }} />
               <Text style={styles.welcomeShiftText}>
                 {isLemburDay
-                  ? `${getHolidayName(todayStr) || (isTodayWeekend ? 'Akhir Pekan' : 'Hari Libur')} (Lembur)`
+                  ? `${getHolidayName(todayStr) || (isTodayWeekend ? 'Akhir Pekan' : 'Libur Shift')} (Lembur)`
                   : `${myShift ? myShift.name + ' · ' : ''}${workStartStr} - ${workEndStr} WIB`}
               </Text>
             </View>
@@ -1540,6 +1543,7 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
               year: calYear,
               month: calMonth,
               records: userHistory,
+              isOff: isOffDay,
             });
           }}
           style={styles.printSlipBtn}
@@ -1557,6 +1561,7 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
           year={calYear}
           month={calMonth}
           userCreatedAt={user.createdAt}
+          isOff={isOffDay}
           onMonthChange={(y, m) => {
             setCalYear(y);
             setCalMonth(m);
@@ -1577,7 +1582,7 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
             {(() => {
               const key = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(calDay).padStart(2, '0')}`;
               const dayLogs = userHistory.filter((r) => r.date === key);
-              const holidayName = getHolidayName(key);
+              const holidayName = isOffDay(key) ? getHolidayName(key) : null;
               if (dayLogs.length === 0) {
                 if (holidayName) {
                   return (
@@ -1590,9 +1595,8 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
                     </View>
                   );
                 }
-                const isWeekend = isWeekendDateString(key);
-                if (isWeekend) {
-                  return <Text style={styles.calDetailEmpty}>Hari libur akhir pekan (Sabtu/Minggu).</Text>;
+                if (isOffDay(key)) {
+                  return <Text style={styles.calDetailEmpty}>{isWeekendDateString(key) ? 'Hari libur akhir pekan (Sabtu/Minggu).' : 'Libur sesuai jadwal shift.'}</Text>;
                 }
                 const joinDate = user.createdAt ? user.createdAt.slice(0, 10) : null;
                 if (joinDate && key < joinDate) {
@@ -1621,7 +1625,8 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
             onBack={() => setLeaveViewMode('list')}
             loading={submitting}
             leaveQuota={user.leaveQuota ?? DEFAULT_LEAVE_QUOTA}
-            leaveUsedFor={(year) => leaveDaysUsed(userHistory, user.id, year, true)}
+            leaveUsedFor={(year) => leaveDaysUsed(userHistory, user.id, year, true, isOffDay)}
+            isOff={isOffDay}
           />
         </View>
       );
@@ -1945,6 +1950,7 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
         user={user}
         workEndTime={workEndStr}
         approvedOvertimeDates={approvedOvertimeDates}
+        isOff={isOffDay}
       />
     </View>
   );
@@ -2112,7 +2118,7 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
                   ? 'Izin Telat'
                   : selectedLog.sessionType === 'izin_sakit'
                   ? 'Izin/Sakit'
-                  : isWeekendDateString(selectedLog.date)
+                  : isOffDay(selectedLog.date)
                     ? `Lembur (${selectedLog.sessionType === 'pulang' ? 'pulang' : 'masuk'})`
                     : selectedLog.sessionType === 'pulang'
                       ? 'Pulang'

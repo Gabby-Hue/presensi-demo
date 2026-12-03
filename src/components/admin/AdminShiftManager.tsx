@@ -8,7 +8,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { colors, fontSize, radius } from '../../theme';
 import { select, succeed, fail } from '../../services/feedbackService';
-import { DAY_LABELS, ShiftSchedule, isOvernight, shiftIdFor, validateShiftTimes } from '../../utils/shifts';
+import { DAY_LABELS, OFF, ShiftSchedule, isOvernight, shiftIdFor, validateShiftTimes, weekPattern } from '../../utils/shifts';
 import { todayWIB } from '../../utils/dates';
 import { formatTimeInput, startTimeChange } from '../../utils/time';
 
@@ -23,10 +23,21 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const emptyForm = { name: '', start: '', end: '', late: '' };
 const TIME_PLACEHOLDER = { start: '08:00', late: '08:30', end: '16:00' } as const;
 
+const shiftColor = (s: WorkShift, list: WorkShift[]) => SHIFT_COLORS[Math.max(0, list.findIndex((x) => x.id === s.id)) % SHIFT_COLORS.length];
+const WEEK = [1, 2, 3, 4, 5, 6, 0]; // Senin dulu
+const SHIFT_COLORS = [
+  { bg: '#DBEAFE', text: '#1E40AF' },
+  { bg: '#FEF3C7', text: '#92400E' },
+  { bg: '#E0E7FF', text: '#3730A3' },
+  { bg: '#CCFBF1', text: '#115E59' },
+];
+const OFF_COLOR = { bg: '#FEE2E2', text: '#B91C1C' };
+const OFFICE_COLOR = { bg: colors.surfaceSoft, text: colors.muted };
+
 /**
- * Shift per departemen (opsional). Departemen tanpa shift (mis. HRD, Accounting) tetap ikut jam kantor.
- * Karyawan punya shift tetap + jadwal per hari (opsional) yang menimpa shift tetap pada hari itu.
- * Shift dari departemen lain boleh dipakai; shift boleh lewat tengah malam (mis. 22:00 - 06:00).
+ * Shift per departemen (opsional). Departemen tanpa shift tetap ikut jam kantor.
+ * Tiap karyawan punya satu jadwal mingguan: setiap hari berisi shift, libur, atau jam kantor.
+ * Shift boleh lewat tengah malam (mis. 22:00 - 06:00).
  */
 export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChanged }) => {
   const companyId = currentAdmin.role === 'superadmin' ? undefined : currentAdmin.companyId || undefined;
@@ -38,10 +49,10 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
   const [form, setForm] = useState(emptyForm);
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // shift_id lokal agar pilihan langsung terlihat sebelum daftar user di-refresh
-  const [assigned, setAssigned] = useState<Record<string, string | null>>({});
-  const [schedules, setSchedules] = useState<Record<string, ShiftSchedule>>({});
-  const [openSchedule, setOpenSchedule] = useState<string | null>(null);
+  // jadwal lokal agar perubahan langsung terlihat sebelum daftar user di-refresh (null = jam kantor)
+  const [schedules, setSchedules] = useState<Record<string, ShiftSchedule | null>>({});
+  // isian yang dipasang saat hari diketuk: id shift atau OFF
+  const [brush, setBrush] = useState<string | null>(null);
   // Divisi yang baru ditambahkan admin (belum punya jam shift) agar tetap tampil.
   const [addedDepts, setAddedDepts] = useState<string[]>([]);
   const [formOpen, setFormOpen] = useState(false);
@@ -63,7 +74,7 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
       const msg = String(e?.message || e);
       setLoadError(
         /relation .*shifts.* does not exist|42P01/i.test(msg + (e?.code || ''))
-          ? 'Tabel shift belum ada. Jalankan supabase_migration_shifts.sql di Supabase SQL Editor.'
+          ? 'Tabel shift belum ada. Jalankan supabase/migrations/20261120082208_add_shifts.sql di Supabase SQL Editor.'
           : 'Gagal memuat data shift. Periksa koneksi lalu buka menu ini lagi. (' + msg + ')'
       );
     } finally {
@@ -75,7 +86,8 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
     load();
   }, [companyId]);
 
-  const shiftOf = (u: UserProfile) => (u.id in assigned ? assigned[u.id] : u.shiftId) || null;
+  const withLocal = (u: UserProfile): UserProfile =>
+    u.id in schedules ? { ...u, shiftId: null, shiftSchedule: schedules[u.id] } : u;
   const employeesByDept = useMemo(() => {
     const m: Record<string, UserProfile[]> = {};
     users.filter((u) => u.role === 'employee').forEach((u) => {
@@ -133,13 +145,6 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
     try {
       await AttendanceService.deleteShift(s.id);
       setShifts((list) => list.filter((x) => x.id !== s.id));
-      setAssigned((a) => {
-        const next = { ...a };
-        users.forEach((u) => {
-          if (shiftOf(u) === s.id) next[u.id] = null;
-        });
-        return next;
-      });
       succeed();
       onChanged();
     } catch (e: any) {
@@ -158,24 +163,11 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
       for (const s of deptShifts) await AttendanceService.deleteShift(s.id);
       const staff = employeesByDept[dept] || [];
       for (const u of staff) {
-        if (shiftOf(u)) await AttendanceService.setUserShift(u.id, null);
-        if (Object.keys(scheduleOf(u)).length) await AttendanceService.setUserShiftSchedule(u.id, null);
+        if (hasAnyShift(u)) await AttendanceService.setUserShiftSchedule(u.id, null);
       }
       const ids = new Set(deptShifts.map((s) => s.id));
       setShifts((list) => list.filter((s) => !ids.has(s.id)));
-      setAssigned((a) => {
-        const next = { ...a };
-        users.forEach((u) => {
-          if (staff.includes(u) || ids.has(shiftOf(u) || '')) next[u.id] = null;
-        });
-        return next;
-      });
-      setSchedules((sc) => {
-        const next = { ...sc };
-        staff.forEach((u) => (next[u.id] = {}));
-        return next;
-      });
-      staff.forEach((u) => (latest.current[u.id] = {}));
+      setSchedules((sc) => ({ ...sc, ...Object.fromEntries(staff.map((u) => [u.id, null])) }));
       setAddedDepts((d) => d.filter((x) => x !== dept));
       if (openDept === dept) setOpenDept(null);
       succeed();
@@ -188,91 +180,90 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
     }
   };
 
-  const assign = async (u: UserProfile, shiftId: string | null) => {
-    select();
-    const prev = shiftOf(u);
-    setAssigned((a) => ({ ...a, [u.id]: shiftId }));
-    try {
-      await AttendanceService.setUserShift(u.id, shiftId);
-      onChanged();
-    } catch (e: any) {
-      fail();
-      setAssigned((a) => (a[u.id] === shiftId ? { ...a, [u.id]: prev } : a));
-      setFormError(e?.message || 'Gagal menyimpan shift karyawan.');
-    }
-  };
-
-  const scheduleOf = (u: UserProfile): ShiftSchedule => schedules[u.id] ?? u.shiftSchedule ?? {};
-
-  // value undefined = hari itu ikut shift tetap
-  // Antrian simpan per karyawan agar klik cepat tidak saling menimpa di database.
+  // Antrian simpan per karyawan agar ketukan cepat tidak saling menimpa di database.
   const saveQueue = useRef<Record<string, Promise<void>>>({});
-  const latest = useRef<Record<string, ShiftSchedule>>({});
+  const latest = useRef<Record<string, ShiftSchedule | null>>({});
 
-  const setDay = (u: UserProfile, day: number, value: string | null | undefined) => {
+  const saveWeek = (u: UserProfile, next: ShiftSchedule | null) => {
     select();
-    const base = latest.current[u.id] ?? scheduleOf(u);
-    const prevValue = base[day];
-    const hadKey = String(day) in base;
-    const next: ShiftSchedule = { ...base };
-    if (value === undefined) delete next[day];
-    else next[day] = value;
+    setFormError(null);
     latest.current[u.id] = next;
     setSchedules((s) => ({ ...s, [u.id]: next }));
     saveQueue.current[u.id] = (saveQueue.current[u.id] || Promise.resolve()).then(async () => {
+      if (latest.current[u.id] !== next) return; // sudah ada perubahan lebih baru yang memuat perubahan ini
       try {
-        await AttendanceService.setUserShiftSchedule(u.id, Object.keys(next).length ? next : null);
-        onChanged();
+        await AttendanceService.setUserShiftSchedule(u.id, next);
       } catch (e: any) {
         fail();
-        // kembalikan hanya hari ini, perubahan hari lain yang berhasil tetap
-        const cur = { ...(latest.current[u.id] ?? next) };
-        if (hadKey) cur[day] = prevValue;
-        else delete cur[day];
-        latest.current[u.id] = cur;
-        setSchedules((s) => ({ ...s, [u.id]: cur }));
-        setFormError(e?.message || 'Gagal menyimpan jadwal karyawan.');
+        setFormError('Jadwal ' + u.fullName + ' gagal disimpan. ' + (e?.message || ''));
+        // kembali ke data tersimpan, kecuali admin sudah mengubah lagi
+        if (latest.current[u.id] === next) {
+          setSchedules((s) => {
+            const { [u.id]: _, ...rest } = s;
+            return rest;
+          });
+        }
       }
+      onChanged();
     });
+  };
+
+  /** Isi satu hari, atau semua hari yang bukan libur bila day tidak diberikan. */
+  const paint = (u: UserProfile, value: string, day?: number) => {
+    const week = weekPattern(withLocal(u), shifts);
+    saveWeek(u, Object.fromEntries(week.map((v, d) => [d, d === day || (day === undefined && v !== OFF) ? value : v])));
   };
 
   const today = todayWIB();
   const membersOf = (s: WorkShift) =>
-    users.filter((u) => u.role === 'employee' && shiftIdFor({ shiftId: shiftOf(u), shiftSchedule: scheduleOf(u) }, today) === s.id);
+    users.filter((u) => u.role === 'employee' && shiftIdFor(withLocal(u), today, shifts) === s.id);
 
-  // Karyawan hanya bisa memakai shift divisinya sendiri.
-  const shiftsFor = (dept: string) => shifts.filter((s) => s.department === dept);
+  const hasAnyShift = (u: UserProfile) => {
+    const x = withLocal(u);
+    return !!x.shiftId || Object.keys(x.shiftSchedule || {}).length > 0;
+  };
 
-  const renderChips = (
-    dept: string,
-    current: string | null | undefined,
-    onPick: (id: string | null | undefined) => void,
-    withDefault: boolean
-  ) => {
-    const own = shiftsFor(dept);
-    // shift yang sudah dihapus / milik divisi lain dianggap belum dipilih
-    const known = current == null || own.some((s) => s.id === current);
-    const cleared = withDefault ? undefined : null; // klik lagi chip aktif = lepas
-    const opts: { id: string | null | undefined; name: string }[] = [
-      ...(withDefault ? [{ id: undefined, name: 'Ikut shift tetap' }] : []),
-      ...own.map((s) => ({ id: s.id, name: s.name + ' ' + s.startTime + '-' + s.endTime })),
-    ];
+  const renderWeek = (u: UserProfile, deptShifts: WorkShift[], active: string) => {
+    const week = weekPattern(withLocal(u), shifts);
+    const offDays = WEEK.filter((d) => week[d] === OFF);
     return (
-      <View style={styles.chips}>
-        {opts.map((o) => {
-          const on = o.id === (known ? current : cleared);
-          return (
-            <TouchableOpacity key={o.id === undefined ? 'default' : o.id || 'none'} onPress={() => onPick(on && o.id !== undefined ? cleared : o.id)}
-              style={[styles.chip, on && styles.chipOn]} accessibilityState={{ selected: on }}>
-              <Text style={[styles.chipText, on && { color: '#FFFFFF' }]}>{o.name}</Text>
+      <View key={u.id} style={styles.staffBlock}>
+        <View style={styles.staffRow}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.staffName} numberOfLines={1}>{u.fullName}</Text>
+            <Text style={[styles.deptSub, !offDays.length && { color: '#B45309', fontWeight: '700' }]}>
+              {offDays.length ? 'Libur ' + offDays.map((d) => DAY_LABELS[d]).join(', ') : 'Belum ada hari libur'}
+            </Text>
+          </View>
+          {active !== OFF && (
+            <TouchableOpacity onPress={() => paint(u, active)} hitSlop={8} accessibilityLabel={'Isi semua hari kerja ' + u.fullName}>
+              <Text style={styles.linkText}>Isi hari kerja</Text>
             </TouchableOpacity>
-          );
-        })}
+          )}
+          {hasAnyShift(u) && (
+            <TouchableOpacity onPress={() => saveWeek(u, null)} hitSlop={8} accessibilityLabel={'Kembalikan ' + u.fullName + ' ke jam kantor'}>
+              <Text style={[styles.linkText, { color: colors.muted }]}>Reset</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+        <View style={styles.weekRow}>
+          {WEEK.map((d) => {
+            const s = shifts.find((x) => x.id === week[d]);
+            const c = week[d] === OFF ? OFF_COLOR : s ? shiftColor(s, deptShifts) : OFFICE_COLOR;
+            const label = week[d] === OFF ? 'Libur' : s ? s.startTime : 'Kantor';
+            return (
+              <TouchableOpacity key={d} onPress={() => paint(u, active, d)} style={[styles.dayCell, { backgroundColor: c.bg }]}
+                accessibilityRole="button" accessibilityLabel={u.fullName + ', ' + DAY_LABELS[d] + ': ' + (s ? s.name : label)}>
+                <Text style={[styles.dayName, { color: c.text }]}>{DAY_LABELS[d]}</Text>
+                <Text style={[styles.dayValue, { color: c.text }]} numberOfLines={1}>{label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
       </View>
     );
   };
 
-  const hasAnyShift = (u: UserProfile) => !!shiftOf(u) || Object.keys(scheduleOf(u)).length > 0;
   const visibleDepts = departments.filter(
     (d) =>
       shifts.some((s) => s.department === d) ||
@@ -299,7 +290,7 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
   }
 
   return (
-    <Card title="Shift Kerja" subtitle="Tambah divisi yang memakai shift, buat jam shiftnya, lalu pilih shift tiap karyawan. Divisi lain tetap jam kantor." icon="clock">
+    <Card title="Shift Kerja" subtitle="Pilih divisi, buat jam shiftnya, lalu isi jadwal mingguan tiap karyawan termasuk hari liburnya. Divisi lain tetap jam kantor." icon="clock">
       {loading ? (
         <ActivityIndicator color={colors.primary} style={{ marginVertical: 16 }} />
       ) : loadError ? (
@@ -329,6 +320,7 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
             const deptShifts = shifts.filter((s) => s.department === dept);
             const staff = employeesByDept[dept] || [];
             const open = openDept === dept;
+            const active = brush === OFF || deptShifts.some((s) => s.id === brush) ? brush! : deptShifts[0]?.id;
             return (
               <View key={dept} style={styles.dept}>
                 <TouchableOpacity
@@ -354,6 +346,7 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
 
                 {open && (
                   <View style={styles.body}>
+                    <Text style={styles.step}>1. Jam shift</Text>
                     {deptShifts.map((s) => (
                       <View key={s.id} style={styles.shiftRow}>
                         <View style={{ flex: 1, minWidth: 0 }}>
@@ -436,41 +429,28 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
 
                     {deptShifts.length > 0 && (
                       <>
-                        <Text style={[styles.label, { marginTop: 12 }]}>Shift tiap karyawan</Text>
-                        <Text style={styles.deptSub}>Klik shift untuk memasang, klik lagi untuk melepas (kembali ke jam kantor).</Text>
+                        <Text style={[styles.step, { marginTop: 14 }]}>2. Jadwal mingguan</Text>
+                        <Text style={styles.deptSub}>
+                          Pilih isian di bawah, lalu ketuk harinya. Tersimpan otomatis dan berulang tiap minggu. Hari yang diisi shift tetap masuk walau tanggal merah.
+                        </Text>
+                        <View style={styles.chips}>
+                          {[...deptShifts.map((s) => ({ id: s.id, name: s.name + ' ' + s.startTime + '-' + s.endTime, c: shiftColor(s, deptShifts) })),
+                            { id: OFF, name: 'Libur', c: OFF_COLOR }].map((o) => {
+                            const on = o.id === active;
+                            return (
+                              <TouchableOpacity key={o.id} onPress={() => { select(); setBrush(o.id); }} accessibilityRole="button" accessibilityState={{ selected: on }}
+                                style={[styles.chip, { backgroundColor: o.c.bg, borderColor: on ? o.c.text : 'transparent' }]}>
+                                {on && <Feather name="check" size={13} color={o.c.text} />}
+                                <Text style={[styles.chipText, { color: o.c.text }]}>{o.name}</Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                        {formError && !formOpen ? <Text style={styles.error}>{formError}</Text> : null}
                         {staff.length === 0 ? (
                           <Text style={styles.deptSub}>Belum ada karyawan di departemen ini.</Text>
                         ) : (
-                          staff.map((u) => {
-                            const sched = scheduleOf(u);
-                            const customDays = Object.keys(sched).length;
-                            const schedOpen = openSchedule === u.id;
-                            return (
-                              <View key={u.id} style={styles.staffBlock}>
-                                <View style={styles.staffRow}>
-                                  <Text style={styles.staffName} numberOfLines={1}>{u.fullName}</Text>
-                                  {renderChips(dept, shiftOf(u), (id) => assign(u, id ?? null), false)}
-                                </View>
-                                <TouchableOpacity onPress={() => { select(); setOpenSchedule(schedOpen ? null : u.id); }}
-                                  style={styles.schedToggle} accessibilityState={{ expanded: schedOpen }}>
-                                  <Feather name="calendar" size={13} color={colors.primary} />
-                                  <Text style={styles.schedToggleText}>
-                                    {'Jadwal per hari' + (customDays ? ' · ' + customDays + ' hari diatur' : '')}
-                                  </Text>
-                                  <Feather name={schedOpen ? 'chevron-up' : 'chevron-down'} size={13} color={colors.primary} />
-                                </TouchableOpacity>
-                                {schedOpen &&
-                                  [1, 2, 3, 4, 5, 6, 0].map((d) => (
-                                    <View key={d} style={styles.dayRow}>
-                                      <Text style={styles.dayLabel}>{DAY_LABELS[d]}</Text>
-                                      <View style={{ flex: 1 }}>
-                                        {renderChips(dept, String(d) in sched ? sched[d] : undefined, (id) => setDay(u, d, id), true)}
-                                      </View>
-                                    </View>
-                                  ))}
-                              </View>
-                            );
-                          })
+                          staff.map((u) => renderWeek(u, deptShifts, active))
                         )}
                       </>
                     )}
@@ -501,7 +481,7 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
           confirm?.type === 'dept'
             ? 'Semua jam shift divisi ' + confirm.dept + ' akan dihapus dan karyawannya kembali ke jam kantor. Karyawan divisi lain yang memakai shift ini juga kembali ke jam kantor.'
             : confirm?.type === 'shift'
-            ? confirm.shift.name + ' (' + confirm.shift.startTime + ' - ' + confirm.shift.endTime + ') akan dihapus. Karyawan yang memakai shift ini kembali ke shift tetap atau jam kantor.'
+            ? confirm.shift.name + ' (' + confirm.shift.startTime + ' - ' + confirm.shift.endTime + ') akan dihapus. Karyawan yang memakai shift ini kembali ke jam kantor pada hari itu.'
             : ''
         }
         confirmText="Hapus"
@@ -534,15 +514,16 @@ const styles = StyleSheet.create({
   deleteDeptBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 14, paddingVertical: 8, borderRadius: radius.md, borderWidth: 1, borderColor: colors.dangerSoft, backgroundColor: '#FFFFFF' },
   deleteDeptText: { color: colors.danger, fontWeight: '700', fontSize: fontSize.xs },
   members: { fontSize: fontSize.xs, color: colors.ink, marginTop: 2 },
-  staffBlock: { paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: colors.border },
-  schedToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6, alignSelf: 'flex-start' },
-  schedToggleText: { fontSize: fontSize.xs, fontWeight: '700', color: colors.primary },
-  dayRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingVertical: 4 },
-  dayLabel: { width: 32, fontSize: fontSize.xs, fontWeight: '700', color: colors.muted, paddingTop: 6 },
-  staffRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingVertical: 6 },
-  staffName: { flexBasis: 140, flexGrow: 1, fontSize: fontSize.sm, fontWeight: '600', color: colors.ink },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  chip: { paddingVertical: 5, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: colors.border },
-  chipOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  chipText: { fontSize: fontSize.xs, fontWeight: '600', color: colors.ink },
+  step: { fontSize: fontSize.sm, fontWeight: '800', color: colors.ink, marginTop: 10 },
+  staffBlock: { paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border, gap: 6 },
+  staffRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  staffName: { fontSize: fontSize.sm, fontWeight: '700', color: colors.ink },
+  linkText: { fontSize: fontSize.xs, fontWeight: '700', color: colors.primary },
+  weekRow: { flexDirection: 'row', gap: 4 },
+  dayCell: { flex: 1, minWidth: 0, minHeight: 44, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  dayName: { fontSize: 11, fontWeight: '600' },
+  dayValue: { fontSize: 11, fontWeight: '800', marginTop: 1 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 8, paddingHorizontal: 12, borderRadius: radius.md, borderWidth: 2 },
+  chipText: { fontSize: fontSize.xs, fontWeight: '700' },
 });

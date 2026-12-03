@@ -18,7 +18,7 @@ import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, radius } from '../../theme';
 import { select, succeed, fail } from '../../services/feedbackService';
 import { DEFAULT_LEAVE_QUOTA } from '../../utils/payroll';
-import { addMinutes } from '../../utils/time';
+import { DAY_LABELS, OFF, weekPattern } from '../../utils/shifts';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { WorkShift } from '../../types/attendance';
 
@@ -61,13 +61,11 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
   const [editDept, setEditDept] = useState('');
   const [editPassword, setEditPassword] = useState('');
   const [editQuota, setEditQuota] = useState('');
-  // Shift & lama kerja khusus (string kosong = tanpa shift / ikut default)
-  const [editShift, setEditShift] = useState('');
+  // Lama kerja khusus (string kosong = ikut default)
   const [editWork, setEditWork] = useState('');
   const [shifts, setShifts] = useState<WorkShift[]>([]);
   const [query, setQuery] = useState('');
   const [showEditPassword, setShowEditPassword] = useState(false);
-  const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -80,10 +78,6 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
     variant: 'primary' | 'danger';
   } | null>(null);
 
-  const toggleRevealPassword = (userId: string) => {
-    select();
-    setRevealedPasswords((prev) => ({ ...prev, [userId]: !prev[userId] }));
-  };
 
   const handleCreateAccount = async () => {
     setFormError(null);
@@ -130,8 +124,6 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
       .catch(() => setShifts([]));
   }, [currentAdmin.companyId]);
 
-  const shiftById = (id?: string | null) => shifts.find((s) => s.id === id) || null;
-
   const openEdit = (item: UserProfile) => {
     select();
     setEditing(item);
@@ -139,7 +131,6 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
     setEditDept(item.department || '');
     setEditPassword('');
     setEditQuota(String(item.leaveQuota ?? DEFAULT_LEAVE_QUOTA));
-    setEditShift(item.shiftId || '');
     setEditWork(item.workMinutes ? String(item.workMinutes) : '');
     setShowEditPassword(false);
     setEditError(null);
@@ -171,9 +162,9 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
     });
     if (success) {
       try {
-        // shift hanya milik divisi baru; pindah divisi melepas shift lama
-        const keepShift = shiftById(editShift)?.department === (editDept.trim() || 'None') ? editShift : '';
-        if ((editing.shiftId || '') !== keepShift) await AttendanceService.setUserShift(editing.id, keepShift || null);
+        // shift hanya milik satu divisi; pindah divisi melepas jadwal lama
+        const moved = (editing.department || 'None') !== (editDept.trim() || 'None');
+        if (moved && (editing.shiftId || editing.shiftSchedule)) await AttendanceService.setUserShiftSchedule(editing.id, null);
         const wm = editWork ? Number(editWork) : null;
         if ((editing.workMinutes ?? null) !== wm) await AttendanceService.setUserWorkMinutes(editing.id, wm);
       } catch (e: any) {
@@ -258,9 +249,11 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
     : employees;
 
   const shiftInfo = (u: UserProfile) => {
-    const s = shiftById(u.shiftId);
-    const end = s ? (u.workMinutes ? addMinutes(s.startTime, u.workMinutes) : s.endTime) : null;
-    const parts = [s ? s.name + ' ' + s.startTime + '-' + end : 'Jam kantor'];
+    const week = weekPattern(u, shifts);
+    const used = shifts.filter((s) => week.includes(s.id));
+    const parts = used.length
+      ? [used.map((s) => s.name).join(' / '), 'libur ' + ([1, 2, 3, 4, 5, 6, 0].filter((d) => week[d] === OFF).map((d) => DAY_LABELS[d]).join(', ') || '-')]
+      : ['Jam kantor'];
     if (u.workMinutes) parts.push(u.workMinutes / 60 + ' jam');
     return parts.join(' · ');
   };
@@ -379,23 +372,6 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
                   <Feather name="clock" size={11} color={colors.primaryDark} />
                   <Text style={styles.shiftTagText}>{shiftInfo(item)}</Text>
                 </View>
-                <View style={styles.passwordRow}>
-                  <Text style={styles.passwordLabel}>Sandi: </Text>
-                  <Text style={styles.passwordVal}>
-                    {revealedPasswords[item.id] ? (item.plainPassword || '123456') : '••••••••'}
-                  </Text>
-                  <TouchableOpacity
-                    onPress={() => toggleRevealPassword(item.id)}
-                    hitSlop={8}
-                    style={{ marginLeft: 6 }}
-                  >
-                    <Feather
-                      name={revealedPasswords[item.id] ? 'eye-off' : 'eye'}
-                      size={14}
-                      color={colors.primary}
-                    />
-                  </TouchableOpacity>
-                </View>
                 <Text style={styles.deviceText}>
                   {item.deviceModel || item.deviceId
                     ? `Terkunci: ${item.deviceModel || item.deviceId}`
@@ -466,21 +442,9 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
           onDepartmentsChange={setDepartments}
           placeholder="Pilih departemen"
         />
-        <Text style={[styles.label, { marginTop: 12 }]}>Shift kerja</Text>
-        <SelectDropdown
-          options={[
-            { value: '', label: 'Tanpa shift (jam kantor)' },
-            ...shifts
-              .filter((s) => s.department === (editDept.trim() || 'None'))
-              .map((s) => ({ value: s.id, label: s.name + ' ' + s.startTime + '-' + s.endTime })),
-          ]}
-          value={shiftById(editShift)?.department === (editDept.trim() || 'None') ? editShift : ''}
-          onChange={setEditShift}
-          icon="clock"
-          placeholder="Tanpa shift (jam kantor)"
-          accessibilityLabel="Shift kerja"
-        />
-        <Text style={styles.hint}>Hanya shift milik divisi karyawan. Buat jam shift baru di menu Shift Kerja.</Text>
+        <Text style={styles.hint}>
+          {'Jadwal: ' + (editing ? shiftInfo(editing) : '') + '. Ubah shift dan hari libur di menu Shift Kerja. Pindah departemen mengembalikan jadwal ke jam kantor.'}
+        </Text>
 
         <Text style={[styles.label, { marginTop: 12 }]}>Lama kerja</Text>
         <SelectDropdown
@@ -492,8 +456,7 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
         />
         <Text style={styles.hint}>
           {editWork
-            ? 'Jam masuk & batas telat tetap, jam pulang = jam masuk + ' + Number(editWork) / 60 + ' jam' +
-              (shiftById(editShift) ? ' (pulang ' + addMinutes(shiftById(editShift)!.startTime, Number(editWork)) + ').' : '.')
+            ? 'Jam masuk & batas telat tetap, jam pulang = jam masuk + ' + Number(editWork) / 60 + ' jam.'
             : 'Mengikuti jam pulang shift / jam kantor.'}
         </Text>
 

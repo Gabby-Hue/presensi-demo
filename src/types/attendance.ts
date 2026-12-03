@@ -38,12 +38,11 @@ export interface UserProfile {
   address?: string;
   emergencyContact?: string;
   deviceModel?: string;
-  deviceId?: string;
-  plainPassword?: string;
+  deviceId?: string;
   createdAt?: string;
-  /** Shift tetap karyawan (null = ikut jam kantor). */
+  /** Data lama: shift tetap. Sekarang jadwal diatur lewat shiftSchedule saja. */
   shiftId?: string | null;
-  /** Jadwal per hari ("0"=Minggu … "6"=Sabtu -> id shift / null jam kantor). Hari tanpa kunci ikut shiftId. */
+  /** Jadwal per hari ("0"=Minggu … "6"=Sabtu -> id shift / 'off' libur / null jam kantor). Hari tanpa kunci ikut shiftId. */
   shiftSchedule?: Record<string, string | null> | null;
   /** Jatah cuti (izin) per tahun dalam hari. Kosong = default 12. */
   leaveQuota?: number | null;
@@ -53,7 +52,7 @@ export interface UserProfile {
   shiftOverrides?: Record<string, string | null>;
 }
 
-export type ShiftSwapStatus = 'pending_partner' | 'pending_admin' | 'approved' | 'rejected' | 'cancelled';
+export type ShiftSwapStatus = 'pending_admin' | 'approved' | 'rejected' | 'cancelled';
 
 export interface ShiftSwap {
   id: string;
@@ -64,6 +63,9 @@ export interface ShiftSwap {
   swapDate: string; // YYYY-MM-DD
   requesterShiftId?: string | null;
   partnerShiftId?: string | null;
+  /** Pihak itu libur di swapDate sebelum ditukar. */
+  requesterOff: boolean;
+  partnerOff: boolean;
   note?: string | null;
   status: ShiftSwapStatus;
   decidedBy?: string | null;

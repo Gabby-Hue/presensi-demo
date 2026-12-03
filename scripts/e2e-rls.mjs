@@ -1,0 +1,112 @@
+// E2E RLS test terhadap Supabase live. Membuat data ZZTEST lalu mencetak id untuk dibersihkan.
+// Jalankan: node scripts/e2e-rls.mjs (dari root repo). Setelahnya hapus data zz.*@test.local dan PT "ZZTEST %".
+import { createClient } from '@supabase/supabase-js';
+import fs from 'fs';
+
+const env = Object.fromEntries(fs.readFileSync('.env', 'utf8').split(/\r?\n/).filter((l) => l.includes('='))
+  .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+const mk = () => createClient(env.EXPO_PUBLIC_SUPABASE_URL, env.EXPO_PUBLIC_SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+const stamp = Date.now();
+let pass = 0, fail = 0;
+const check = (name, ok, extra = '') => { ok ? pass++ : fail++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  -> ' + extra : ''}`); };
+
+async function login(email, password) {
+  const c = mk();
+  const { error } = await c.auth.signInWithPassword({ email, password });
+  if (error) throw new Error(`login ${email}: ${error.message}`);
+  return c;
+}
+// Sama seperti app: signUp di client terpisah, lalu admin upsert profil.
+async function createAccount(adminClient, { email, name, role, companyId }) {
+  const { data, error } = await mk().auth.signUp({ email, password: 'awal123', options: { data: { full_name: name, role } } });
+  if (error) throw new Error(`signUp ${email}: ${error.message}`);
+  const { error: pe } = await adminClient.from('profiles').upsert({ id: data.user.id, email, full_name: name, role, department: 'General', company_id: companyId });
+  return { id: data.user.id, email, err: pe?.message };
+}
+
+const sup = await login('admin@admin.com', '123456');
+const ids = { companies: [], users: [] };
+try {
+  const { data: cA } = await sup.from('companies').insert({ name: `ZZTEST A ${stamp}` }).select().single();
+  const { data: cB } = await sup.from('companies').insert({ name: `ZZTEST B ${stamp}` }).select().single();
+  ids.companies.push(cA.id, cB.id);
+  check('superadmin buat 2 PT', !!cA && !!cB);
+
+  const adminA = await createAccount(sup, { email: `zz.admina.${stamp}@test.local`, name: `ZZ Admin A ${stamp}`, role: 'admin', companyId: cA.id });
+  const adminB = await createAccount(sup, { email: `zz.adminb.${stamp}@test.local`, name: `ZZ Admin B ${stamp}`, role: 'admin', companyId: cB.id });
+  ids.users.push(adminA.id, adminB.id);
+  check('superadmin buat admin PT', !adminA.err && !adminB.err, adminA.err || adminB.err);
+
+  const sA = await login(adminA.email, 'awal123');
+  const empA = await createAccount(sA, { email: `zz.empa.${stamp}@test.local`, name: `ZZ Emp A ${stamp}`, role: 'employee', companyId: cA.id });
+  ids.users.push(empA.id);
+  check('admin A buat karyawan di PT A', !empA.err, empA.err);
+
+  const empX = await createAccount(sA, { email: `zz.empx.${stamp}@test.local`, name: `ZZ Emp X ${stamp}`, role: 'employee', companyId: cB.id });
+  ids.users.push(empX.id);
+  check('admin A TIDAK bisa buat karyawan di PT B', !!empX.err, empX.err);
+
+  const sB = await login(adminB.email, 'awal123');
+  const empB = await createAccount(sB, { email: `zz.empb.${stamp}@test.local`, name: `ZZ Emp B ${stamp}`, role: 'employee', companyId: cB.id });
+  ids.users.push(empB.id);
+
+  const sup2 = await createAccount(sA, { email: `zz.sup.${stamp}@test.local`, name: `ZZ Sup ${stamp}`, role: 'superadmin', companyId: cA.id });
+  ids.users.push(sup2.id);
+  check('admin A TIDAK bisa buat superadmin', !!sup2.err, sup2.err);
+
+  // Isolasi baca
+  const { data: compsA } = await sA.from('companies').select('id');
+  check('admin A hanya lihat 1 PT', compsA.length === 1 && compsA[0].id === cA.id, `${compsA.length} PT`);
+  const { data: profA } = await sA.from('profiles').select('id, company_id');
+  check('admin A tidak lihat profil PT B', profA.every((p) => p.company_id === cA.id), `${profA.length} profil`);
+
+  // Login pakai username (RPC)
+  const anon = mk();
+  const { data: mail } = await anon.rpc('login_email_for', { identifier: `ZZ Emp A ${stamp}` });
+  check('login pakai nama -> email (RPC)', mail === empA.email, mail);
+  const { data: anonProf } = await anon.from('profiles').select('id');
+  check('anon tidak bisa baca profiles', (anonProf || []).length === 0, `${(anonProf || []).length} baris`);
+
+  // Karyawan
+  const eA = await login(empA.email, 'awal123');
+  const today = new Date().toISOString().slice(0, 10);
+  const att = { user_name: 'ZZ', user_email: empA.email, type: 'luring', session_type: 'masuk', status: 'hadir', date: today };
+  const { error: ae } = await eA.from('attendances').insert({ ...att, user_id: empA.id, company_id: cA.id });
+  check('karyawan A absen masuk', !ae, ae?.message);
+  const { error: ae2 } = await eA.from('attendances').insert({ ...att, session_type: 'pulang', user_id: empB.id, company_id: cB.id });
+  check('karyawan A TIDAK bisa absen atas nama karyawan B', !!ae2, ae2?.message);
+  const { error: esc } = await eA.from('profiles').update({ role: 'admin' }).eq('id', empA.id);
+  check('karyawan A TIDAK bisa jadi admin', !!esc, esc?.message);
+  const { error: ph } = await eA.from('profiles').update({ phone_number: '0800' }).eq('id', empA.id);
+  check('karyawan A ubah nomor HP sendiri', !ph, ph?.message);
+  const { data: attB } = await (await login(empB.email, 'awal123')).from('attendances').select('id').eq('company_id', cA.id);
+  check('karyawan B tidak lihat absen PT A', attB.length === 0, `${attB.length} baris`);
+  const { data: seeA } = await sA.from('attendances').select('id').eq('user_id', empA.id);
+  check('admin A lihat absen karyawan A', seeA.length === 1, `${seeA.length} baris`);
+
+  // Storage
+  const path = `zztest/${stamp}.txt`;
+  const { error: se } = await eA.storage.from('attendance-photos').upload(path, new Blob(['x']), { contentType: 'text/plain' });
+  check('karyawan upload ke storage', !se, se?.message);
+  const { error: sae } = await anon.storage.from('attendance-photos').upload(`zztest/anon-${stamp}.txt`, new Blob(['x']), { contentType: 'text/plain' });
+  check('anon TIDAK bisa upload', !!sae, sae?.message);
+  await eA.storage.from('attendance-photos').remove([path]);
+
+  // Reset password via Edge Function
+  const r1 = await sA.functions.invoke('admin-set-password', { body: { userId: empA.id, password: 'baru456' } });
+  check('admin A reset sandi karyawan A', !r1.error && r1.data?.success, r1.error?.message || JSON.stringify(r1.data));
+  const relog = await mk().auth.signInWithPassword({ email: empA.email, password: 'baru456' });
+  check('karyawan A login pakai sandi baru', !relog.error, relog.error?.message);
+  const r2 = await sA.functions.invoke('admin-set-password', { body: { userId: empB.id, password: 'jahat123' } });
+  check('admin A TIDAK bisa reset sandi karyawan PT B', !!r2.error, r2.error?.message);
+  const r3 = await eA.functions.invoke('admin-set-password', { body: { userId: adminA.id, password: 'jahat123' } });
+  check('karyawan TIDAK bisa reset sandi admin', !!r3.error, r3.error?.message);
+
+  // Notifikasi milik sendiri
+  const { data: notifs, error: ne } = await eA.from('notifications').select('user_id');
+  check('karyawan baca notifikasi sendiri saja', !ne && (notifs || []).every((n) => n.user_id === empA.id), ne?.message);
+} catch (e) {
+  fail++; console.log('ERROR', e.message);
+}
+console.log(`\n${pass} pass, ${fail} fail`);
+console.log('CLEANUP ' + JSON.stringify(ids));

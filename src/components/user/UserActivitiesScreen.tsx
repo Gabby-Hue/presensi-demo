@@ -29,8 +29,8 @@ import { select, succeed } from '../../services/feedbackService';
 import { getCurrentLocation } from '../../services/locationService';
 import { colors, fontSize, neoShadow, radius, spacing } from '../../theme';
 import { UserProfile } from '../../types/attendance';
-import { todayWIB, isWeekendDateString } from '../../utils/dates';
-import { isNationalHoliday } from '../../utils/holidays';
+import { todayWIB } from '../../utils/dates';
+import { isRegularOff } from '../../utils/payroll';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
@@ -40,6 +40,8 @@ interface UserActivitiesScreenProps {
   user: UserProfile;
   workEndTime?: string; // Default '17:00'
   approvedOvertimeDates?: string[];
+  /** Libur menurut jadwal karyawan. */
+  isOff?: (date: string) => boolean;
 }
 
 const DAYS_SHORT = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
@@ -75,6 +77,7 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
   user,
   workEndTime = '17:00',
   approvedOvertimeDates = [],
+  isOff = isRegularOff,
 }) => {
   const today = todayWIB();
   const [selectedDate, setSelectedDate] = useState<string>(today);
@@ -168,9 +171,7 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
   const isDateApprovedOvertime = Boolean(
     approvedOvertimeDates && approvedOvertimeDates.includes(selectedDate)
   );
-  const isDateWeekend = isWeekendDateString(selectedDate);
-  const isDateHoliday = isNationalHoliday(selectedDate);
-  const isOvertimeAllowed = isDateApprovedOvertime || isDateWeekend || isDateHoliday;
+  const isOvertimeAllowed = isDateApprovedOvertime || isOff(selectedDate);
 
   const maxEndMinutes = isOvertimeAllowed ? 24 * 60 - 1 : parseTimeToMinutes(workEndTime || '17:00');
   const startMin = parseTimeToMinutes(startTime);

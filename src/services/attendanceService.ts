@@ -14,6 +14,7 @@ import {
 } from '../types/attendance';
 import { getDeviceInfo } from './deviceService';
 import { todayWIB } from '../utils/dates';
+import { OFF } from '../utils/shifts';
 
 let currentOfficeSettings: OfficeSettings = {
   id: '00000000-0000-0000-0000-000000000001',
@@ -55,7 +56,6 @@ function mapUser(u: any): UserProfile {
     emergencyContact: u.emergency_contact || u.emergencyContact || undefined,
     deviceModel: u.device_model || u.deviceModel || undefined,
     deviceId: u.device_id || u.deviceId || undefined,
-    plainPassword: u.plain_password || u.plainPassword || '123456',
     createdAt: u.created_at || u.createdAt,
     shiftId: u.shift_id != null ? String(u.shift_id) : null,
     shiftSchedule: u.shift_schedule || null,
@@ -74,6 +74,8 @@ function mapSwap(s: any): ShiftSwap {
     swapDate: String(s.swap_date).slice(0, 10),
     requesterShiftId: s.requester_shift_id ?? null,
     partnerShiftId: s.partner_shift_id ?? null,
+    requesterOff: !!s.requester_off,
+    partnerOff: !!s.partner_off,
     note: s.note ?? null,
     status: s.status,
     decidedBy: s.decided_by ?? null,
@@ -197,16 +199,11 @@ export class AttendanceService {
       // Jika gagal dengan authEmail hasil mapping, coba cari email asli di database profiles (bisa login pakai username / nama)
       if (error && error.message) {
         try {
-          const { data: matchedProfile } = await supabase
-            .from('profiles')
-            .select('email')
-            .or(`email.ilike.${raw},full_name.ilike.${raw},email.ilike.${raw}@%`)
-            .limit(1)
-            .maybeSingle();
+          const { data: matchedEmail } = await supabase.rpc('login_email_for', { identifier: raw });
 
-          if (matchedProfile?.email && matchedProfile.email.toLowerCase() !== authEmail.toLowerCase()) {
+          if (matchedEmail && matchedEmail.toLowerCase() !== authEmail.toLowerCase()) {
             const retryAuth = await supabase.auth.signInWithPassword({
-              email: matchedProfile.email,
+              email: matchedEmail,
               password: pass,
             });
             if (retryAuth.data?.user && !retryAuth.error) {
@@ -215,14 +212,6 @@ export class AttendanceService {
             }
           }
         } catch {}
-      }
-
-      // Auto bootstrap superadmin jika akun admin@admin.com belum ada
-      if (error && (authEmail === 'admin@admin.com' || authEmail === 'admin@epresensi.com') && pass === '123456') {
-        const boot = await this.bootstrapInitialAdmin();
-        if (boot.user) {
-          return { user: boot.user, error: null };
-        }
       }
 
       if (error) {
@@ -379,16 +368,12 @@ export class AttendanceService {
 
         if (isAlreadyRegistered || !newUserId) {
           // Cek apakah email ini benar-benar sedang dipakai oleh user AKTIF di profiles
-          const { data: existingActive } = await supabase
-            .from('profiles')
-            .select('id, email, full_name')
-            .eq('email', authEmail)
-            .maybeSingle();
+          const { data: activeEmail } = await supabase.rpc('login_email_for', { identifier: authEmail });
 
-          if (existingActive) {
+          if (activeEmail) {
             return {
               success: false,
-              message: `Email "${typedRaw}" sudah aktif digunakan oleh ${existingActive.full_name}. Gunakan email lain atau ubah data akun yang ada.`,
+              message: `Email "${typedRaw}" sudah aktif digunakan. Gunakan email lain atau ubah data akun yang ada.`,
             };
           }
 
@@ -437,7 +422,6 @@ export class AttendanceService {
         department: params.department?.trim() || 'General',
         company_id: params.companyId || null,
         created_by: params.createdBy || null,
-        plain_password: params.password,
       });
 
       if (profileError) {
@@ -471,9 +455,6 @@ export class AttendanceService {
         full_name: cleanName,
         department: params.department?.trim() || 'General',
       };
-      if (params.password && params.password.length >= 6) {
-        updateData.plain_password = params.password;
-      }
       if (params.leaveQuota != null) updateData.leave_quota = params.leaveQuota;
 
       const { error } = await supabase
@@ -482,6 +463,10 @@ export class AttendanceService {
         .eq('id', params.id);
 
       if (error) throw new Error(error.message);
+      if (params.password && params.password.length >= 6) {
+        const res = await this.resetUserPassword(params.id, params.password);
+        if (!res.success) return res;
+      }
       return { success: true, message: `Data ${cleanName} berhasil diperbarui.` };
     } catch (e: any) {
       return { success: false, message: e?.message || 'Gagal memperbarui data.' };
@@ -500,12 +485,10 @@ export class AttendanceService {
 
   static async resetUserPassword(id: string, newPassword: string): Promise<{ success: boolean; message: string }> {
     try {
-      const { error } = await supabase
-        .from('profiles')
-        .update({ plain_password: newPassword })
-        .eq('id', id);
-
-      if (error) throw new Error(error.message);
+      const { data, error } = await supabase.functions.invoke('admin-set-password', {
+        body: { userId: id, password: newPassword },
+      });
+      if (error || data?.error) throw new Error(data?.error || error?.message);
       return { success: true, message: 'Kata sandi berhasil diperbarui.' };
     } catch (e: any) {
       return { success: false, message: e?.message || 'Gagal memperbarui kata sandi.' };
@@ -524,86 +507,6 @@ export class AttendanceService {
     } catch (e: any) {
       return { success: false, message: e?.message || 'Gagal reset perangkat.' };
     }
-  }
-
-  // Inisialisasi awal: pastikan hanya 1 akun Super Admin (admin@admin.com / 123456)
-  static async bootstrapInitialAdmin(): Promise<{ success: boolean; message: string; user?: UserProfile }> {
-    const adminEmail = 'admin@admin.com';
-    const adminPass = '123456';
-
-    try {
-      // 1. Cek apakah superadmin sudah ada di database
-      const { data: existingProfiles } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('email', adminEmail)
-        .maybeSingle();
-
-      if (existingProfiles) {
-        // Coba login
-        const login = await supabase.auth.signInWithPassword({
-          email: adminEmail,
-          password: adminPass,
-        });
-        if (login.data?.user) {
-          const prof = await this.getCurrentProfile(login.data.user.id);
-          if (prof) return { success: true, message: 'Super Admin siap!', user: prof };
-        }
-      }
-
-      // 2. Buat akun Auth baru
-      const { data: signUpData, error: signUpErr } = await signUpClient.auth.signUp({
-        email: adminEmail,
-        password: adminPass,
-        options: {
-          data: {
-            full_name: 'Super Admin',
-            role: 'superadmin',
-          },
-        },
-      });
-
-      if (signUpErr && !signUpErr.message.includes('already registered')) {
-        return { success: false, message: signUpErr.message };
-      }
-
-      const uid = signUpData.user?.id;
-      if (uid) {
-        await supabase.from('profiles').upsert({
-          id: uid,
-          email: adminEmail,
-          full_name: 'Super Admin',
-          role: 'superadmin',
-          department: 'Management',
-          plain_password: adminPass,
-        });
-
-        // Pastikan ada 1 titik kantor awal jika belum ada
-        const { data: offices } = await supabase.from('office_settings').select('id').limit(1);
-        if (!offices || offices.length === 0) {
-          await supabase.from('office_settings').insert({
-            office_name: 'Kantor Utama',
-            latitude: -6.2088,
-            longitude: 106.8456,
-            radius_meters: 150,
-            color: '#2196F3',
-          });
-        }
-
-        const login = await supabase.auth.signInWithPassword({
-          email: adminEmail,
-          password: adminPass,
-        });
-        if (login.data?.user) {
-          const prof = await this.getCurrentProfile(login.data.user.id);
-          if (prof) return { success: true, message: 'Super Admin siap!', user: prof };
-        }
-      }
-    } catch (e: any) {
-      return { success: false, message: e?.message || 'Gagal bootstrap superadmin.' };
-    }
-
-    return { success: false, message: 'Gagal inisialisasi superadmin.' };
   }
 
   static async getOfficeSettings(): Promise<OfficeSettings | null> {
@@ -1354,8 +1257,9 @@ export class AttendanceService {
     requesterId: string;
     partnerId: string;
     swapDate: string;
-    requesterShiftId: string | null;
-    partnerShiftId: string | null;
+    /** id shift atau OFF */
+    requesterShiftId: string;
+    partnerShiftId: string;
     note?: string;
   }): Promise<ShiftSwap> {
     // Satu orang hanya boleh punya satu tukar shift aktif per tanggal
@@ -1363,7 +1267,7 @@ export class AttendanceService {
       .from('shift_swaps')
       .select('id')
       .eq('swap_date', s.swapDate)
-      .in('status', ['pending_partner', 'pending_admin', 'approved'])
+      .in('status', ['pending_admin', 'approved'])
       .or(
         'requester_id.in.(' + s.requesterId + ',' + s.partnerId + '),partner_id.in.(' + s.requesterId + ',' + s.partnerId + ')'
       )
@@ -1377,8 +1281,10 @@ export class AttendanceService {
         requester_id: s.requesterId,
         partner_id: s.partnerId,
         swap_date: s.swapDate,
-        requester_shift_id: s.requesterShiftId,
-        partner_shift_id: s.partnerShiftId,
+        requester_shift_id: s.requesterShiftId === OFF ? null : s.requesterShiftId,
+        partner_shift_id: s.partnerShiftId === OFF ? null : s.partnerShiftId,
+        requester_off: s.requesterShiftId === OFF,
+        partner_off: s.partnerShiftId === OFF,
         note: s.note?.trim() || null,
       })
       .select()
@@ -1411,13 +1317,14 @@ export class AttendanceService {
   }
 
   static async deleteShift(id: string): Promise<void> {
-    // profiles.shift_id otomatis NULL (ON DELETE SET NULL) -> karyawan kembali ke jam kantor
+    // Jadwal yang masih menunjuk shift ini diabaikan (weekPattern/shiftIdFor) -> kembali ke jam kantor
     const { error } = await supabase.from('shifts').delete().eq('id', id);
     if (error) throw new Error(error.message);
   }
 
+  /** Jadwal mingguan karyawan; null = jam kantor. shift_id (data lama) dilepas agar hanya ada satu sumber jadwal. */
   static async setUserShiftSchedule(userId: string, schedule: Record<string, string | null> | null): Promise<void> {
-    const { error } = await supabase.from('profiles').update({ shift_schedule: schedule }).eq('id', userId);
+    const { error } = await supabase.from('profiles').update({ shift_schedule: schedule, shift_id: null }).eq('id', userId);
     if (error) throw error;
   }
 
@@ -1437,10 +1344,5 @@ export class AttendanceService {
   static async setUserWorkMinutes(userId: string, minutes: number | null): Promise<void> {
     const { error } = await supabase.from('profiles').update({ work_minutes: minutes }).eq('id', userId);
     if (error) throw error;
-  }
-
-  static async setUserShift(userId: string, shiftId: string | null): Promise<void> {
-    const { error } = await supabase.from('profiles').update({ shift_id: shiftId }).eq('id', userId);
-    if (error) throw new Error(error.message);
   }
 }

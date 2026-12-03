@@ -67,6 +67,8 @@ interface LeaveRequestFormProps {
   /** Kuota cuti tahunan & yang sudah terpakai (termasuk pengajuan menunggu). */
   leaveQuota?: number;
   leaveUsedFor?: (year: number) => number;
+  /** Libur menurut jadwal karyawan (tidak memotong kuota). */
+  isOff?: (date: string) => boolean;
 }
 
 export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
@@ -76,6 +78,7 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
   loading = false,
   leaveQuota,
   leaveUsedFor = () => 0,
+  isOff,
 }) => {
   const leaveUsed = leaveUsedFor(Number(todayWIB().slice(0, 4)));
   const today = todayWIB();
@@ -223,7 +226,7 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
 
     if (leaveCategory === 'izin' && leaveQuota != null) {
       const quotaError = checkLeaveQuota(
-        startDate, durationMode === 'half' ? startDate : endDate, durationMode === 'half', leaveQuota, leaveUsedFor
+        startDate, durationMode === 'half' ? startDate : endDate, durationMode === 'half', leaveQuota, leaveUsedFor, isOff
       );
       if (quotaError) {
         Alert.alert('Kuota Cuti Tidak Cukup', quotaError);

@@ -8,6 +8,7 @@ import { Feather } from '@expo/vector-icons';
 import { AttendanceRecord } from '../../types/attendance';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { select } from '../../services/feedbackService';
+import { isRegularOff } from '../../utils/payroll';
 import { isNationalHoliday, getHolidayName } from '../../utils/holidays';
 
 export type DayStatus =
@@ -124,13 +125,12 @@ export const getDayStatus = (
   info: DayInfo | undefined,
   isPast: boolean,
   isToday: boolean,
-  isWeekend = false,
-  isHoliday = false,
+  isOff = false,
   isBeforeJoin = false
 ): DayStatus => {
   const worked = !!(info?.hasMasuk || info?.hasPulang);
-  // Masuk kerja di akhir pekan / libur nasional = lembur
-  if (worked && (isWeekend || isHoliday)) return 'lembur';
+  // Masuk kerja di hari libur (akhir pekan, libur nasional, libur shift) = lembur
+  if (worked && isOff) return 'lembur';
   // Hadir + izin (umumnya setengah hari): tile dibagi dua (hadir + izin)
   if (info?.hasIzin && worked) return 'lengkap_izin';
 
@@ -141,7 +141,7 @@ export const getDayStatus = (
   // Izin murni (seharian penuh tanpa presensi)
   if (info?.hasIzin) return info.hasSakit ? 'sakit' : 'izin';
   if (info?.hasPending) return 'menunggu';
-  if (!info && (isWeekend || isHoliday)) return 'libur';
+  if (!info && isOff) return 'libur';
   if (isBeforeJoin && !info) return 'belum_bergabung';
   if (isToday) return 'hari_ini_kosong';
   if (isPast) return 'absen';
@@ -157,6 +157,8 @@ interface MonthAttendanceCalendarProps {
   onSelectDay?: (day: number) => void;
   showNav?: boolean;
   userCreatedAt?: string;
+  /** Libur menurut jadwal karyawan. Default: akhir pekan & libur nasional. */
+  isOff?: (date: string) => boolean;
 }
 
 const STATUS_LABEL: Record<DayStatus, string> = {
@@ -193,6 +195,7 @@ export const MonthAttendanceCalendar: React.FC<MonthAttendanceCalendarProps> = (
   onSelectDay,
   showNav = true,
   userCreatedAt,
+  isOff = isRegularOff,
 }) => {
   const now = new Date();
   const [innerYear, setInnerYear] = useState(now.getFullYear());
@@ -257,12 +260,9 @@ export const MonthAttendanceCalendar: React.FC<MonthAttendanceCalendarProps> = (
       const info = attendanceMap[d];
       const isPast = isPastMonth || (isCurrentMonth && d < todayDate);
       const isToday = isCurrentMonth && d === todayDate;
-      const weekday = new Date(year, month, d).getDay();
-      const isWeekend = weekday === 0 || weekday === 6;
       const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const isHoliday = isNationalHoliday(dateKey);
       const isBeforeJoin = Boolean(userJoinDateKey && dateKey < userJoinDateKey);
-      const st = getDayStatus(info, isPast, isToday, isWeekend, isHoliday, isBeforeJoin);
+      const st = getDayStatus(info, isPast, isToday, isOff(dateKey), isBeforeJoin);
       if (st === 'lengkap' || st === 'lengkap_izin') hadir++;
       else if (st === 'telat') telat++;
       else if (st === 'satu_sesi') satuSesi++;
@@ -271,7 +271,7 @@ export const MonthAttendanceCalendar: React.FC<MonthAttendanceCalendarProps> = (
       else if (st === 'absen') alpa++;
     }
     return { hadir, telat, satuSesi, izin, sakit, alpa };
-  }, [attendanceMap, daysInMonth, isPastMonth, isCurrentMonth, todayDate, year, month, userJoinDateKey]);
+  }, [attendanceMap, daysInMonth, isPastMonth, isCurrentMonth, todayDate, year, month, userJoinDateKey, isOff]);
 
   // Skema warna asli PresensiPro:
   // alpa = abu-abu solid, 1 sesi = kuning solid, lengkap = biru solid,
@@ -281,12 +281,10 @@ export const MonthAttendanceCalendar: React.FC<MonthAttendanceCalendarProps> = (
     const info = attendanceMap[day];
     const isPast = isPastMonth || (isCurrentMonth && day < todayDate);
     const isToday = isCurrentMonth && day === todayDate;
-    const weekday = new Date(year, month, day).getDay();
-    const isWeekend = weekday === 0 || weekday === 6;
     const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     const isHoliday = isNationalHoliday(dateKey);
     const isBeforeJoin = Boolean(userJoinDateKey && dateKey < userJoinDateKey);
-    const status = getDayStatus(info, isPast, isToday, isWeekend, isHoliday, isBeforeJoin);
+    const status = getDayStatus(info, isPast, isToday, isOff(dateKey), isBeforeJoin);
 
     const late = !!info?.isLate;
     const base: { isToday: boolean; isHoliday: boolean; late: boolean; split: boolean; dashed: boolean; status: DayStatus; border?: string; borderWidth?: number } =

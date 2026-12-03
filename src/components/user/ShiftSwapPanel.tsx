@@ -6,7 +6,8 @@ import { AttendanceService } from '../../services/attendanceService';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { colors, fontSize, neoShadow, radius } from '../../theme';
 import { select, succeed, fail } from '../../services/feedbackService';
-import { shiftIdFor, DAY_LABELS, weekdayOf } from '../../utils/shifts';
+import { shiftIdFor, DAY_LABELS, OFF, weekdayOf } from '../../utils/shifts';
+import { scheduleFor } from '../../utils/payroll';
 import { todayWIB } from '../../utils/dates';
 
 interface Props {
@@ -18,7 +19,6 @@ interface Props {
 }
 
 const STATUS: Record<ShiftSwapStatus, { label: string; color: string; bg: string }> = {
-  pending_partner: { label: 'Menunggu rekan', color: '#B45309', bg: '#FEF3C7' },
   pending_admin: { label: 'Menunggu admin', color: '#6D28D9', bg: '#EDE9FE' },
   approved: { label: 'Disetujui', color: '#15803D', bg: '#DCFCE7' },
   rejected: { label: 'Ditolak', color: '#B91C1C', bg: '#FEE2E2' },
@@ -50,19 +50,23 @@ export const ShiftSwapPanel: React.FC<Props> = ({ user, shifts, swaps, onChanged
   }, [user.id, user.companyId, user.department]);
 
   const shiftById = (id?: string | null) => shifts.find((s) => s.id === id) || null;
-  const label = (id?: string | null) => {
+  const label = (id?: string | null, off?: boolean) => {
+    if (off || id === OFF) return 'Libur';
     const s = shiftById(id);
     return s ? s.name + ' ' + s.startTime + '-' + s.endTime : 'Jam kantor';
   };
   const nameOf = (id: string) => (id === user.id ? 'Anda' : colleagues.find((u) => u.id === id)?.fullName || 'Rekan');
 
-  // Tanggal yang bisa ditukar: 14 hari ke depan, saya punya shift di hari itu
+  // id shift, OFF, atau null (jam kantor, tidak bisa ditukar)
+  const planOf = (u: UserProfile, d: string) => (scheduleFor(u, d, shifts).workday ? shiftIdFor(u, d, shifts) : OFF);
+
+  // Tanggal yang bisa ditukar: 14 hari ke depan, saya dijadwalkan shift atau libur di hari itu
   const dates = useMemo(() => {
     const out: { date: string; shiftId: string }[] = [];
     const base = Date.parse(todayWIB() + 'T00:00:00Z');
     for (let i = 0; i < DAYS_AHEAD; i++) {
       const d = new Date(base + i * 86400e3).toISOString().slice(0, 10);
-      const sid = shiftIdFor(user, d, shifts);
+      const sid = planOf(user, d);
       if (sid) out.push({ date: d, shiftId: sid });
     }
     return out;
@@ -72,14 +76,14 @@ export const ShiftSwapPanel: React.FC<Props> = ({ user, shifts, swaps, onChanged
   const partnerOptions = useMemo(() => {
     if (!date || !myShiftOnDate) return [];
     return colleagues
-      .map((u) => ({ u, sid: shiftIdFor(u, date, shifts) }))
+      .map((u) => ({ u, sid: planOf(u, date) }))
       .filter((x) => x.sid && x.sid !== myShiftOnDate)
       .map((x) => ({ value: x.u.id, label: x.u.fullName + ' · ' + label(x.sid) }));
   }, [date, myShiftOnDate, colleagues, shifts]);
 
   const partner = colleagues.find((u) => u.id === partnerId) || null;
-  const incoming = swaps.filter((s) => s.partnerId === user.id && s.status === 'pending_partner');
-  const history = swaps.filter((s) => !(s.partnerId === user.id && s.status === 'pending_partner')).slice(0, 10);
+  const incoming = swaps.filter((s) => s.partnerId === user.id && s.status === 'pending_admin');
+  const history = swaps.filter((s) => !(s.partnerId === user.id && s.status === 'pending_admin')).slice(0, 10);
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -107,7 +111,7 @@ export const ShiftSwapPanel: React.FC<Props> = ({ user, shifts, swaps, onChanged
         partnerId,
         swapDate: date,
         requesterShiftId: myShiftOnDate,
-        partnerShiftId: shiftIdFor(partner, date, shifts),
+        partnerShiftId: planOf(partner, date)!,
         note,
       });
       setFormOpen(false);
@@ -124,7 +128,7 @@ export const ShiftSwapPanel: React.FC<Props> = ({ user, shifts, swaps, onChanged
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>Tukar Shift</Text>
-          <Text style={styles.sub}>Tukar shift dengan rekan satu divisi untuk satu hari. Perlu persetujuan rekan dan admin.</Text>
+          <Text style={styles.sub}>Tukar shift atau hari libur dengan rekan satu divisi untuk satu hari. Pengajuan langsung ke admin, rekan ikut diberi tahu.</Text>
         </View>
       </View>
 
@@ -132,18 +136,15 @@ export const ShiftSwapPanel: React.FC<Props> = ({ user, shifts, swaps, onChanged
 
       {incoming.map((s) => (
         <View key={s.id} style={styles.incoming}>
-          <Text style={styles.incomingTitle}>{nameOf(s.requesterId)} mengajak tukar shift</Text>
+          <Text style={styles.incomingTitle}>{nameOf(s.requesterId)} mengajukan tukar shift dengan Anda</Text>
           <Text style={styles.line}>{fmtDate(s.swapDate)}</Text>
-          <Text style={styles.line}>Anda: {label(s.partnerShiftId)} menjadi {label(s.requesterShiftId)}</Text>
+          <Text style={styles.line}>Anda: {label(s.partnerShiftId, s.partnerOff)} menjadi {label(s.requesterShiftId, s.requesterOff)}</Text>
           {s.note ? <Text style={styles.note}>"{s.note}"</Text> : null}
+          <Text style={styles.line}>Menunggu keputusan admin. Tidak perlu melakukan apa-apa bila setuju.</Text>
           <View style={styles.row}>
             <TouchableOpacity style={[styles.btnGhost, { flex: 1 }]} disabled={busy}
-              onPress={() => { select(); run(() => AttendanceService.setShiftSwapStatus(s.id, 'pending_partner', 'rejected')); }}>
-              <Text style={styles.btnGhostText}>Tolak</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.btn, { flex: 1 }, busy && { opacity: 0.6 }]} disabled={busy}
-              onPress={() => { select(); run(() => AttendanceService.setShiftSwapStatus(s.id, 'pending_partner', 'pending_admin')); }}>
-              <Text style={styles.btnText}>Terima</Text>
+              onPress={() => { select(); run(() => AttendanceService.setShiftSwapStatus(s.id, 'pending_admin', 'rejected', user.id)); }}>
+              <Text style={styles.btnGhostText}>Saya keberatan, tolak</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -162,7 +163,7 @@ export const ShiftSwapPanel: React.FC<Props> = ({ user, shifts, swaps, onChanged
                   <TouchableOpacity key={d.date} onPress={() => { select(); setDate(d.date); setPartnerId(''); }}
                     style={[styles.dateChip, on && styles.dateChipOn]} accessibilityState={{ selected: on }}>
                     <Text style={[styles.dateChipDay, on && { color: '#FFFFFF' }]}>{fmtDate(d.date)}</Text>
-                    <Text style={[styles.dateChipShift, on && { color: '#FFFFFF' }]} numberOfLines={1}>{shiftById(d.shiftId)?.name}</Text>
+                    <Text style={[styles.dateChipShift, on && { color: '#FFFFFF' }]} numberOfLines={1}>{shiftById(d.shiftId)?.name || 'Libur'}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -177,13 +178,13 @@ export const ShiftSwapPanel: React.FC<Props> = ({ user, shifts, swaps, onChanged
                 value={partnerId}
                 onChange={setPartnerId}
                 icon="user"
-                placeholder="Pilih rekan yang shiftnya berbeda"
-                emptyText="Tidak ada rekan satu divisi dengan shift berbeda di tanggal ini."
+                placeholder="Pilih rekan yang jadwalnya berbeda"
+                emptyText="Tidak ada rekan satu divisi dengan jadwal berbeda di tanggal ini."
                 accessibilityLabel="Rekan tukar shift"
               />
               {partner ? (
                 <Text style={styles.summary}>
-                  {fmtDate(date)}: Anda masuk {label(shiftIdFor(partner, date, shifts))}, {partner.fullName} masuk {label(myShiftOnDate)}.
+                  {fmtDate(date)}: Anda menjadi {label(planOf(partner, date))}, {partner.fullName} menjadi {label(myShiftOnDate)}.
                 </Text>
               ) : null}
             </>
@@ -198,7 +199,7 @@ export const ShiftSwapPanel: React.FC<Props> = ({ user, shifts, swaps, onChanged
               <Text style={styles.btnGhostText}>Batal</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[styles.btn, { flex: 2 }, (busy || !partnerId) && { opacity: 0.6 }]} disabled={busy || !partnerId} onPress={submit}>
-              {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.btnText}>Kirim ke rekan</Text>}
+              {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.btnText}>Kirim ke admin</Text>}
             </TouchableOpacity>
           </View>
         </View>
@@ -215,7 +216,7 @@ export const ShiftSwapPanel: React.FC<Props> = ({ user, shifts, swaps, onChanged
           {history.map((s) => {
             const mine = s.requesterId === user.id;
             const st = STATUS[s.status];
-            const canCancel = mine && (s.status === 'pending_partner' || s.status === 'pending_admin');
+            const canCancel = mine && s.status === 'pending_admin';
             return (
               <View key={s.id} style={styles.histRow}>
                 <View style={{ flex: 1, minWidth: 0 }}>
@@ -223,7 +224,7 @@ export const ShiftSwapPanel: React.FC<Props> = ({ user, shifts, swaps, onChanged
                     {fmtDate(s.swapDate)} · dengan {nameOf(mine ? s.partnerId : s.requesterId)}
                   </Text>
                   <Text style={styles.line} numberOfLines={1}>
-                    Anda: {label(mine ? s.requesterShiftId : s.partnerShiftId)} menjadi {label(mine ? s.partnerShiftId : s.requesterShiftId)}
+                    Anda: {mine ? label(s.requesterShiftId, s.requesterOff) : label(s.partnerShiftId, s.partnerOff)} menjadi {mine ? label(s.partnerShiftId, s.partnerOff) : label(s.requesterShiftId, s.requesterOff)}
                   </Text>
                 </View>
                 <View style={{ alignItems: 'flex-end', gap: 4 }}>

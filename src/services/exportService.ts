@@ -2,10 +2,10 @@ import * as XLSX from 'xlsx';
 import { Alert, Platform } from 'react-native';
 import { AttendanceRecord, UserProfile } from '../types/attendance';
 import { isWeekendDateString } from '../utils/dates';
-import { getHolidayName, isNationalHoliday } from '../utils/holidays';
+import { getHolidayName } from '../utils/holidays';
 import { resolveMediaUrl } from '../lib/api';
 import { OfficeSettings, WorkShift } from '../types/attendance';
-import { PayrollRow, lateMinutes, scheduleFor } from '../utils/payroll';
+import { PayrollRow, isRegularOff, lateMinutes, scheduleFor } from '../utils/payroll';
 
 const BLUE_FILL = { patternType: 'solid', fgColor: { rgb: 'FFDCEBFF' }, bgColor: { rgb: 'FFDCEBFF' } };
 const YELLOW_FILL = { patternType: 'solid', fgColor: { rgb: 'FFFFF3CD' }, bgColor: { rgb: 'FFFFF3CD' } };
@@ -97,7 +97,7 @@ export function buildRekap(
       while (curr <= end) {
         const curDateStr = curr.toISOString().slice(0, 10);
         // Sama dengan payroll & kuota: akhir pekan/libur di dalam rentang izin tidak dihitung izin.
-        if (isWeekendDateString(curDateStr) || isNationalHoliday(curDateStr)) {
+        if (ctx ? !scheduleFor(byId.get(r.userId)!, curDateStr, ctx.shifts).workday : isRegularOff(curDateStr)) {
           curr.setDate(curr.getDate() + 1);
           continue;
         }
@@ -297,11 +297,13 @@ export interface SlipPrintData {
   year: number;
   month: number; // 0-indexed
   records: AttendanceRecord[];
+  /** Libur menurut jadwal karyawan. */
+  isOff: (date: string) => boolean;
 }
 
 /** Cetak Slip / Lembar Rekapitulasi Presensi Bulanan Karyawan (Print / PDF View) */
 export function printAttendanceSlip(data: SlipPrintData) {
-  const { user, year, month, records } = data;
+  const { user, year, month, records, isOff } = data;
   const monthName = MONTH_NAMES[month];
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const now = new Date();
@@ -348,9 +350,10 @@ export function printAttendanceSlip(data: SlipPrintData) {
     const dateObj = new Date(year, month, d);
     const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     const dayName = dateObj.toLocaleDateString('id-ID', { weekday: 'short' });
-    const isWeekend = isWeekendDateString(dateStr);
-    const holidayName = getHolidayName(dateStr);
+    const off = isOff(dateStr);
+    const holidayName = off ? getHolidayName(dateStr) : null;
     const isHoliday = Boolean(holidayName);
+    const isWeekend = off && isWeekendDateString(dateStr);
 
     const isPast = dateObj < new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const isToday = dateObj.getTime() === new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -406,18 +409,18 @@ export function printAttendanceSlip(data: SlipPrintData) {
       keterangan = izin.reason || (izin.status === 'sakit' ? 'Surat Sakit' : 'Pengajuan Izin');
       countIzin++;
     } else if (masuk && pulang) {
-      status = (isWeekend || isHoliday) ? 'Lembur Lengkap' : 'Hadir Lengkap';
+      status = off ? 'Lembur Lengkap' : 'Hadir Lengkap';
       countLengkap++;
     } else if (masuk || pulang) {
-      status = (isWeekend || isHoliday) ? 'Lembur (1 Sesi)' : 'Hadir 1 Sesi';
+      status = off ? 'Lembur (1 Sesi)' : 'Hadir 1 Sesi';
       countSatuSesi++;
     } else if (isHoliday) {
       status = 'Libur Resmi';
       keterangan = holidayName || 'Hari Libur Nasional';
       countLibur++;
-    } else if (isWeekend) {
-      status = 'Libur Pekan';
-      keterangan = 'Sabtu / Minggu';
+    } else if (off) {
+      status = isWeekend ? 'Libur Pekan' : 'Libur Shift';
+      keterangan = isWeekend ? 'Sabtu / Minggu' : 'Libur sesuai jadwal shift';
       countLibur++;
     } else if (isPast) {
       status = 'Alpa';
@@ -442,7 +445,7 @@ export function printAttendanceSlip(data: SlipPrintData) {
       mapsUrl,
       status,
       keterangan,
-      isWeekend,
+      isWeekend: off,
       isHoliday,
     });
   }
@@ -695,7 +698,7 @@ export function printAttendanceSlip(data: SlipPrintData) {
     </div>
     <div class="stat-card">
       <div class="stat-val" style="color: #DC2626;">${countLibur}</div>
-      <div class="stat-lbl">Libur Pekan / Nasional</div>
+      <div class="stat-lbl">Hari Libur</div>
     </div>
     <div class="stat-card">
       <div class="stat-val" style="color: #64748B;">${countAlpa}</div>

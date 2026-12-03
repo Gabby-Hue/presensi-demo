@@ -20,7 +20,7 @@ const fmtDate = (d: string) => {
   return DAY_LABELS[weekdayOf(d)] + ', ' + day + ' ' + bulan + ' ' + y;
 };
 
-/** Persetujuan tukar shift yang sudah diterima rekan (status pending_admin). */
+/** Persetujuan tukar shift; pengajuan karyawan langsung masuk ke sini (status pending_admin). */
 export const AdminSwapApprovals: React.FC<Props> = ({ currentAdmin, users }) => {
   const [swaps, setSwaps] = useState<ShiftSwap[]>([]);
   const [shifts, setShifts] = useState<WorkShift[]>([]);
@@ -51,7 +51,8 @@ export const AdminSwapApprovals: React.FC<Props> = ({ currentAdmin, users }) => 
   }, [load]);
 
   const name = (id: string) => users.find((u) => u.id === id)?.fullName || 'Karyawan';
-  const shiftLabel = (id?: string | null) => {
+  const shiftLabel = (id?: string | null, off?: boolean) => {
+    if (off) return 'Libur';
     const s = shifts.find((x) => x.id === id);
     return s ? s.name + ' ' + s.startTime + '-' + s.endTime : 'Jam kantor';
   };
@@ -78,7 +79,7 @@ export const AdminSwapApprovals: React.FC<Props> = ({ currentAdmin, users }) => 
   return (
     <Card
       title={'Tukar Shift' + (pending.length ? ' (' + pending.length + ')' : '')}
-      subtitle="Pengajuan tukar shift yang sudah disepakati kedua karyawan"
+      subtitle="Pengajuan langsung dari karyawan. Rekannya sudah diberi tahu dan bisa menolak sebelum Anda memutuskan."
       icon="repeat"
       style={{ marginTop: 14 }}
     >
@@ -95,15 +96,15 @@ export const AdminSwapApprovals: React.FC<Props> = ({ currentAdmin, users }) => 
                 <Text style={styles.date}>{fmtDate(s.swapDate)}{s.department ? ' · ' + s.department : ''}</Text>
                 <View style={styles.swapLine}>
                   <Text style={styles.person} numberOfLines={1}>{name(s.requesterId)}</Text>
-                  <Text style={styles.shift} numberOfLines={1}>{shiftLabel(s.requesterShiftId)}</Text>
+                  <Text style={styles.shift} numberOfLines={1}>{shiftLabel(s.requesterShiftId, s.requesterOff)}</Text>
                   <Feather name="arrow-right" size={13} color={colors.muted} />
-                  <Text style={styles.shiftNew} numberOfLines={1}>{shiftLabel(s.partnerShiftId)}</Text>
+                  <Text style={styles.shiftNew} numberOfLines={1}>{shiftLabel(s.partnerShiftId, s.partnerOff)}</Text>
                 </View>
                 <View style={styles.swapLine}>
                   <Text style={styles.person} numberOfLines={1}>{name(s.partnerId)}</Text>
-                  <Text style={styles.shift} numberOfLines={1}>{shiftLabel(s.partnerShiftId)}</Text>
+                  <Text style={styles.shift} numberOfLines={1}>{shiftLabel(s.partnerShiftId, s.partnerOff)}</Text>
                   <Feather name="arrow-right" size={13} color={colors.muted} />
-                  <Text style={styles.shiftNew} numberOfLines={1}>{shiftLabel(s.requesterShiftId)}</Text>
+                  <Text style={styles.shiftNew} numberOfLines={1}>{shiftLabel(s.requesterShiftId, s.requesterOff)}</Text>
                 </View>
                 {s.note ? <Text style={styles.note}>Alasan: {s.note}</Text> : null}
                 <View style={styles.row}>

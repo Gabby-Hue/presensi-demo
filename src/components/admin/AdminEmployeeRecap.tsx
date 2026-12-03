@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -10,11 +10,13 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { AttendanceRecord, UserProfile } from '../../types/attendance';
+import { AttendanceRecord, OfficeSettings, UserProfile, WorkShift } from '../../types/attendance';
 import { AttendanceService } from '../../services/attendanceService';
 import { MonthAttendanceCalendar, buildAttendanceMap, getDayStatus } from '../user/MonthAttendanceCalendar';
 import { isWeekendDateString, todayWIB } from '../../utils/dates';
-import { isNationalHoliday, getHolidayName } from '../../utils/holidays';
+import { getHolidayName } from '../../utils/holidays';
+import { scheduleFor } from '../../utils/payroll';
+import { swapOverrides } from '../../utils/shifts';
 import { printAttendanceSlip, buildRekap, exportRekapXLSX } from '../../services/exportService';
 import { LeaveDetailModal } from './LeaveDetailModal';
 import { Badge } from '../ui/Badge';
@@ -39,6 +41,9 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
   const [month, setMonth] = useState(now.getMonth());
   const [day, setDay] = useState<number | null>(null);
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [shifts, setShifts] = useState<WorkShift[]>([]);
+  const [offices, setOffices] = useState<OfficeSettings[]>([]);
+  const [overrides, setOverrides] = useState<Record<string, string | null>>({});
   const [loading, setLoading] = useState(false);
   const [selectedRecord, setSelectedRecord] = useState<AttendanceRecord | null>(null);
   const [reviewing, setReviewing] = useState(false);
@@ -55,8 +60,17 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
 
   const load = async (userId: string) => {
     setLoading(true);
-    const rows = await AttendanceService.getUserAttendances(userId);
+    const companyId = employee?.companyId || undefined;
+    const [rows, sh, off, swaps] = await Promise.all([
+      AttendanceService.getUserAttendances(userId),
+      AttendanceService.getShifts(companyId).catch(() => []),
+      AttendanceService.getOfficeList(companyId),
+      AttendanceService.getShiftSwaps({ userId, status: ['approved'] }).catch(() => []),
+    ]);
     setRecords(rows);
+    setShifts(sh);
+    setOffices(off);
+    setOverrides(swapOverrides(swaps, userId));
     setLoading(false);
   };
 
@@ -77,6 +91,12 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
     setSelectedRecord(null);
     await load(employee.id);
   };
+
+  const schedEmployee = useMemo(() => (employee ? { ...employee, shiftOverrides: overrides } : null), [employee, overrides]);
+  const isOff = useCallback(
+    (d: string) => !!schedEmployee && !scheduleFor(schedEmployee, d, shifts).workday,
+    [schedEmployee, shifts]
+  );
 
   const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
   const monthRecords = useMemo(
@@ -99,9 +119,8 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
     for (let d = 1; d <= daysInMonth; d++) {
       const isPast = isPastMonth || (isCurrent && d < now.getDate());
       const isToday = isCurrent && d === now.getDate();
-      const weekday = new Date(year, month, d).getDay();
       const dk = monthKey + '-' + String(d).padStart(2, '0');
-      const st = getDayStatus(map[d], isPast, isToday, weekday === 0 || weekday === 6, isNationalHoliday(dk));
+      const st = getDayStatus(map[d], isPast, isToday, isOff(dk));
       // Hari yang akan datang & hari ini yang masih kosong tidak dihitung
       if (st === 'akan_datang' || st === 'hari_ini_kosong') continue;
       // lembur = masuk di hari libur, tidak menambah hari wajib
@@ -113,7 +132,7 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
       else if (st === 'absen') tanpaKabar++;
     }
     return { lengkap, satuSesi, izin, libur, tanpaKabar, persentase: terhitung ? Math.round(((lengkap + satuSesi) / terhitung) * 100) : 0 };
-  }, [records, year, month]);
+  }, [records, year, month, isOff]);
 
   const dayKey = day !== null ? `${monthKey}-${String(day).padStart(2, '0')}` : null;
   const dayLogs = dayKey ? records.filter((r) => r.date === dayKey) : [];
@@ -121,8 +140,8 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
   const cleanName = (employee?.fullName || 'karyawan').toLowerCase().replace(/\s+/g, '-');
 
   const handleExportMonthExcel = () => {
-    if (!employee) return;
-    const rows = buildRekap([employee], monthRecords);
+    if (!schedEmployee) return;
+    const rows = buildRekap([schedEmployee], monthRecords, undefined, { shifts, offices });
     exportRekapXLSX(rows, `rekap-bulanan-${cleanName}-${monthKey}.xlsx`);
   };
 
@@ -132,13 +151,13 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
     const startDateObj = new Date(Date.now() - 6 * 24 * 3600 * 1000);
     const startStr = todayWIB(startDateObj);
     const weekRecords = records.filter((r) => r.date >= startStr && r.date <= currentToday);
-    const rows = buildRekap([employee], weekRecords);
+    const rows = buildRekap([schedEmployee!], weekRecords, undefined, { shifts, offices });
     exportRekapXLSX(rows, `rekap-mingguan-${cleanName}-${startStr}-sd-${currentToday}.xlsx`);
   };
 
   const handleExportDayExcel = () => {
     if (!employee || !dayKey) return;
-    const rows = buildRekap([employee], dayLogs);
+    const rows = buildRekap([schedEmployee!], dayLogs, undefined, { shifts, offices });
     exportRekapXLSX(rows, `rekap-harian-${cleanName}-${dayKey}.xlsx`);
   };
 
@@ -205,6 +224,7 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
                       year,
                       month,
                       records,
+                      isOff,
                     });
                   }}
                   style={styles.actionMiniBtn}
@@ -237,6 +257,7 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
 
               <MonthAttendanceCalendar
                 attendances={records}
+                isOff={isOff}
                 year={year}
                 month={month}
                 onMonthChange={(y, m) => {
@@ -272,7 +293,7 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
                   {dayLogs.length === 0 ? (
                     (() => {
                       const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-                      const holiday = getHolidayName(key);
+                      const holiday = isOff(key) ? getHolidayName(key) : null;
                       if (holiday) {
                         return (
                           <Text style={[styles.dayEmpty, { color: colors.danger, fontWeight: '600' }]}>
@@ -280,8 +301,8 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
                           </Text>
                         );
                       }
-                      if (isWeekendDateString(key)) {
-                        return <Text style={styles.dayEmpty}>Hari libur akhir pekan (Sabtu/Minggu).</Text>;
+                      if (isOff(key)) {
+                        return <Text style={styles.dayEmpty}>{isWeekendDateString(key) ? 'Hari libur akhir pekan (Sabtu/Minggu).' : 'Libur sesuai jadwal shift.'}</Text>;
                       }
                       return <Text style={styles.dayEmpty}>Tidak ada absen di tanggal ini.</Text>;
                     })()
@@ -308,7 +329,7 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
                                 : r.reason && r.reason.includes('[TELAT')
                                   ? 'Izin Telat'
                                   : 'Izin/Sakit'
-                              : isWeekendDateString(r.date) || isNationalHoliday(r.date)
+                              : isOff(r.date)
                                 ? 'Lembur'
                                 : r.sessionType === 'pulang'
                                   ? 'Pulang'

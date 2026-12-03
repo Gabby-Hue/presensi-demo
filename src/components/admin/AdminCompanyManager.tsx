@@ -40,13 +40,8 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
   const [resetAdminTarget, setResetAdminTarget] = useState<UserProfile | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
-  const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
   const [resetSaving, setResetSaving] = useState(false);
 
-  const toggleRevealPassword = (adminId: string) => {
-    select();
-    setRevealedPasswords((prev) => ({ ...prev, [adminId]: !prev[adminId] }));
-  };
 
   // Hapus PT dialog
   const [deleteCompanyTarget, setDeleteCompanyTarget] = useState<{ id: string; name: string } | null>(null);
@@ -284,23 +279,6 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
                   {isMe && <Text style={styles.meBadge}>Anda</Text>}
                 </View>
                 <Text style={styles.rowEmail}>{a.email}</Text>
-                <View style={styles.passwordRow}>
-                  <Text style={styles.passwordLabel}>Sandi: </Text>
-                  <Text style={styles.passwordVal}>
-                    {revealedPasswords[a.id] ? (a.plainPassword || '123456') : '••••••••'}
-                  </Text>
-                  <TouchableOpacity
-                    onPress={() => toggleRevealPassword(a.id)}
-                    hitSlop={8}
-                    style={{ marginLeft: 6 }}
-                  >
-                    <Feather
-                      name={revealedPasswords[a.id] ? 'eye-off' : 'eye'}
-                      size={14}
-                      color={colors.primary}
-                    />
-                  </TouchableOpacity>
-                </View>
                 <Text style={styles.rowSub}>
                   {a.role === 'superadmin' ? 'Superadmin Pusat' : 'Admin Cabang'} • {a.companyName || 'Holding'}
                 </Text>
