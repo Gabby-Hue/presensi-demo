@@ -67,6 +67,7 @@ export const NotificationBell: React.FC<Props> = ({ userId, color = colors.ink }
     select();
     setOpen(true);
     setLoading(true);
+    getPushState().then(setPush).catch(() => {});
     await refresh();
     setLoading(false);
   };
@@ -89,7 +90,7 @@ export const NotificationBell: React.FC<Props> = ({ userId, color = colors.ink }
         await disablePush();
         setPush('off');
       } else {
-        setPush(await enablePush(userId));
+        setPush(await enablePush(userId, true));
       }
       succeed();
     } catch (e: any) {

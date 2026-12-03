@@ -26,6 +26,7 @@ import { AdminDepartmentReport } from './AdminDepartmentReport';
 import { AdminShiftManager } from './AdminShiftManager';
 import { AdminPayroll } from './AdminPayroll';
 import { NotificationBell } from '../ui/NotificationBell';
+import { PushPrompt } from '../ui/PushPrompt';
 import { AdminSwapApprovals } from './AdminSwapApprovals';
 import { AdminInsights } from './AdminInsights';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
@@ -250,6 +251,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const tabContent = (
     <>
+      {!isSuper && <PushPrompt userId={currentAdmin.id} />}
       {hasNoOffices && (
         <View style={styles.noOfficeWarningBanner}>
           <Feather name="alert-triangle" size={20} color="#B45309" style={{ marginRight: 10 }} />

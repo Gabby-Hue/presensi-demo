@@ -100,27 +100,37 @@ async function getVapidPublicKey(): Promise<string> {
   return json.publicKey;
 }
 
-/** Minta izin, daftarkan perangkat ini, simpan langganan ke Supabase. */
-export async function enablePush(userId: string): Promise<PushState> {
+/** Minta izin, daftarkan perangkat ini, simpan langganan ke Supabase. confirm: tampilkan contoh notifikasi. */
+export async function enablePush(userId: string, confirm = false): Promise<PushState> {
   if (!isWeb() || !('serviceWorker' in navigator) || !('PushManager' in window)) return 'unsupported';
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') return permission === 'denied' ? 'denied' : 'off';
 
   const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
   await navigator.serviceWorker.ready;
-  let sub = await reg.pushManager.getSubscription();
-  if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(await getVapidPublicKey()) as BufferSource,
-    });
+  const save = async (): Promise<string | null> => {
+    const sub =
+      (await reg.pushManager.getSubscription()) ||
+      (await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(await getVapidPublicKey()) as BufferSource,
+      }));
+    const j = sub.toJSON();
+    const { error } = await supabase.from('push_subscriptions').upsert(
+      { user_id: userId, endpoint: sub.endpoint, p256dh: j.keys?.p256dh, auth: j.keys?.auth },
+      { onConflict: 'endpoint' }
+    );
+    return error ? error.message : null;
+  };
+  if (await save()) {
+    // Langganan perangkat ini masih milik akun sebelumnya (ditolak RLS): buat langganan baru.
+    await (await reg.pushManager.getSubscription())?.unsubscribe();
+    const error = await save();
+    if (error) throw new Error(error);
   }
-  const j = sub.toJSON();
-  const { error } = await supabase.from('push_subscriptions').upsert(
-    { user_id: userId, endpoint: sub.endpoint, p256dh: j.keys?.p256dh, auth: j.keys?.auth },
-    { onConflict: 'endpoint' }
-  );
-  if (error) throw error;
+  if (confirm) {
+    await reg.showNotification('Notifikasi aktif', { body: 'Pengingat absen dan kabar pengajuan akan muncul di sini.', icon: '/icon.png' });
+  }
   return 'on';
 }
 

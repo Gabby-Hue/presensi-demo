@@ -47,6 +47,7 @@ import { isWeekendDateString, isAfterTimeOfDay, todayWIB, getInitials } from '..
 import { resolveWorkDay, isOvernight, isLateForShift, isClockOutOpenForShift, swapOverrides } from '../../utils/shifts';
 import { ShiftSwapPanel } from './ShiftSwapPanel';
 import { NotificationBell } from '../ui/NotificationBell';
+import { PushPrompt } from '../ui/PushPrompt';
 import { LeaderboardButton, LeaderboardModal, useLeaderboard } from './Leaderboard';
 import { addMinutes } from '../../utils/time';
 import { DEFAULT_LEAVE_QUOTA, leaveDaysUsed, lateMinutes, scheduleFor } from '../../utils/payroll';
@@ -1110,6 +1111,8 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
             </TouchableOpacity>
           </View>
         </View>
+
+        <PushPrompt userId={user.id} />
 
         {/* Banner Status Presensi Hari Ini (Jika sudah pernah absen) */}
         {(todayMasuk || todayPulang) && (
