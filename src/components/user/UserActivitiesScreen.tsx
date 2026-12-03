@@ -9,6 +9,7 @@ import {
   Image,
   Linking,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -466,6 +467,7 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
 
       {/* 3. List Aktivitas Sesuai Tanggal Terpilih */}
       <ScrollView
+        refreshControl={<RefreshControl refreshing={false} onRefresh={() => loadData(selectedDate)} />}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollList}
       >

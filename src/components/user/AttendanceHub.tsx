@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Animated,
+  AppState,
   Dimensions,
   Image,
   Linking,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -80,6 +82,7 @@ interface AttendanceHubProps {
   onLogout: () => void;
   onUpdateUser?: (updated: UserProfile) => void;
   onRefreshData?: () => Promise<void>;
+  onReload: () => Promise<boolean>;
 }
 
 // Awal minggu (Senin jam 00:00) untuk filter "Kehadiran Minggu Ini".
@@ -142,7 +145,10 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   onLogout,
   onUpdateUser,
   onRefreshData,
+  onReload,
 }) => {
+  const [reloadKey, setReloadKey] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const offices = officeList;
   const hasNoOffice = offices.length === 0;
   const [activeTab, setActiveTab] = useState<UserTabKey | 'izin'>('presensi');
@@ -157,7 +163,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     AttendanceService.getEarlyCheckinMinutes(user.companyId)
       .then(setEarlyMin)
       .catch(() => setEarlyMin(30));
-  }, [user.companyId]);
+  }, [user.companyId, reloadKey]);
   const hasAnyShift = !!user.shiftId || Object.keys(user.shiftSchedule || {}).length > 0;
 
   useEffect(() => {
@@ -172,7 +178,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     return () => {
       alive = false;
     };
-  }, [hasAnyShift, user.companyId]);
+  }, [hasAnyShift, user.companyId, reloadKey]);
 
   // Tukar shift yang melibatkan karyawan ini (yang disetujui menimpa jadwal pada tanggalnya)
   const [mySwaps, setMySwaps] = useState<ShiftSwap[]>([]);
@@ -184,7 +190,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   }, [hasAnyShift, user.id]);
   useEffect(() => {
     loadSwaps();
-  }, [loadSwaps]);
+  }, [loadSwaps, reloadKey]);
   const schedUser = useMemo(() => ({ ...user, shiftOverrides: swapOverrides(mySwaps, user.id) }), [user, mySwaps]);
   // Libur menurut jadwal karyawan: libur shift, atau akhir pekan/libur nasional bila tidak dijadwalkan
   const isOffDay = useCallback((d: string) => !scheduleFor(schedUser, d, companyShifts).workday, [schedUser, companyShifts]);
@@ -292,6 +298,36 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     fetchLocation();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [officeSettings?.id, offices.length]);
+
+  // Radius/jam kantor yang diubah admin ikut terbaca setelah muat ulang
+  useEffect(() => {
+    setNearestOffice((prev) => offices.find((o) => o.id === prev?.id) ?? prev);
+  }, [offices]);
+
+  const reload = async () => {
+    const ok = await onReload();
+    setCurrentTime(new Date());
+    if (ok) setReloadKey((k) => k + 1);
+    return ok;
+  };
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+
+  // GPS sengaja tidak ikut: dialog izin lokasi Android juga memicu 'active' dan bisa berulang terus.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') void reloadRef.current();
+    });
+    return () => sub.remove();
+  }, []);
+
+  const handlePull = async () => {
+    setRefreshing(true);
+    const [ok] = await Promise.all([reload(), fetchLocation()]);
+    setRefreshing(false);
+    if (!ok) Alert.alert('Gagal Memuat Ulang', 'Periksa koneksi internet lalu coba lagi.');
+  };
+  const refreshControl = <RefreshControl refreshing={refreshing} onRefresh={handlePull} colors={[colors.primary]} tintColor={colors.primary} />;
 
   const dismissToast = () => {
     if (toastTimer.current) {
@@ -715,8 +751,10 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     if (place === 'kantor') {
       if (locError || gpsStale || currentDistance === null) {
         openAppDialog({
-          title: 'Izin Lokasi Belum Aktif',
-          message: 'Sistem memerlukan koordinat GPS untuk memvalidasi posisi Anda di kantor. Silakan aktifkan izin lokasi di browser/HP Anda lalu tekan Perbarui.',
+          title: locError?.startsWith('Izin') ? 'Izin Lokasi Belum Aktif' : 'Lokasi Belum Terbaca',
+          message: locError?.startsWith('Izin')
+            ? 'Sistem memerlukan koordinat GPS untuk memvalidasi posisi Anda di kantor. Silakan aktifkan izin lokasi di browser/HP Anda lalu tekan Perbarui.'
+            : 'Posisi Anda belum didapat. Pastikan GPS menyala dan sinyalnya tidak terhalang, lalu tekan Perbarui.',
           icon: 'map-pin',
           variant: 'danger',
           confirmText: 'Perbarui GPS Sekarang',
@@ -1058,6 +1096,7 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
 
       <ScrollView
         ref={scrollRef}
+        refreshControl={refreshControl}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scroll}
         keyboardShouldPersistTaps="handled"
@@ -1279,7 +1318,9 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
               {locLoading
                 ? 'Mendeteksi GPS...'
                 : locError || gpsStale || currentDistance === null
-                ? 'Izin GPS belum aktif'
+                ? locError?.startsWith('Izin')
+                  ? 'Izin GPS belum aktif'
+                  : 'Lokasi belum terbaca'
                 : isWithinRadius
                 ? `Lokasi terdeteksi • ${currentDistance !== null ? formatDistance(currentDistance) : ''}`
                 : `Di luar radius (${currentDistance !== null ? formatDistance(currentDistance) : ''})`}
@@ -1529,6 +1570,7 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
 
   const renderKalenderTab = () => (
     <ScrollView
+      refreshControl={refreshControl}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={styles.scroll}
     >
@@ -1661,6 +1703,7 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
 
     return (
       <ScrollView
+        refreshControl={refreshControl}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scroll}
       >

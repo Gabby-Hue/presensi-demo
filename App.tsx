@@ -153,6 +153,15 @@ function AppContent() {
     }
   };
 
+  // Profil baru memicu loadDataForRole lewat efek di atas. Saat offline data di layar dibiarkan, tidak dikosongkan.
+  const reloadEmployee = async () => {
+    if (!currentUser) return false;
+    const profile = await AttendanceService.getCurrentProfile(currentUser.id);
+    if (!profile) return false;
+    setCurrentUser((cur) => (cur?.id === profile.id ? profile : cur));
+    return true;
+  };
+
   const handleRefreshOffices = async () => {
     const compId = getAdminCompanyId(currentUser);
     const offices = await AttendanceService.getOfficeList(compId);
@@ -307,6 +316,7 @@ function AppContent() {
               onLogout={handleLogout}
               onUpdateUser={(updated) => setCurrentUser(updated)}
               onRefreshData={loadDataForRole}
+              onReload={reloadEmployee}
             />
           )}
       </View>
