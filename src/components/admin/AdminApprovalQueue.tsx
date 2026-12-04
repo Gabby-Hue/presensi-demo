@@ -1,184 +1,139 @@
-import React from 'react';
-import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useState } from 'react';
+import {
+  Image,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { AttendanceRecord } from '../../types/attendance';
+import { Text } from '../ui/Text';
+import { AttendanceRecord, UserProfile } from '../../types/attendance';
+import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
-import { Badge } from '../ui/Badge';
-import { colors, fontSize, radius } from '../../theme';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { DepartmentFilter } from '../ui/DepartmentFilter';
+import { deptName } from '../../utils/staff';
+import { requestInfo } from './LeaveDetailModal';
+import { colors, fontSize, radius, spacing } from '../../theme';
 import { select } from '../../services/feedbackService';
 
 interface AdminApprovalQueueProps {
   requests: AttendanceRecord[];
+  users: UserProfile[];
   onSelect: (record: AttendanceRecord) => void;
+  onApproveMany: (ids: string[]) => Promise<void>;
+  processing: boolean;
 }
 
-export const AdminApprovalQueue: React.FC<AdminApprovalQueueProps> = ({ requests, onSelect }) => {
+export const AdminApprovalQueue: React.FC<AdminApprovalQueueProps> = ({ requests, users, onSelect, onApproveMany, processing }) => {
+  const [dept, setDept] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
+  const [confirm, setConfirm] = useState(false);
+  const people = requests.map((r) => ({ department: users.find((u) => u.id === r.userId)?.department }));
+  const shown = requests.filter((_, i) => !dept || deptName(people[i].department) === dept);
+  // Hanya yang terlihat: pengajuan yang tersaring tidak ikut disetujui
+  const chosen = shown.filter((r) => picked.includes(r.id));
+  const allChosen = shown.length > 0 && chosen.length === shown.length;
+  const box = (on: boolean) => (
+    <View style={[styles.checkbox, on && styles.checkboxOn]}>{on && <Feather name="check" size={16} color={colors.surface} />}</View>
+  );
   return (
     <Card
-      title={`Menunggu persetujuan (${requests.length})`}
-      subtitle="Ketuk pengajuan untuk lihat bukti lalu setujui atau tolak"
-      icon="inbox"
+      title="Izin dan lembur"
+      subtitle={requests.length ? `${shown.length} pengajuan` : undefined}
+      action={requests.length ? <DepartmentFilter people={people} value={dept} onChange={setDept} /> : undefined}
     >
       {requests.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <Feather name="check-circle" size={36} color={colors.successInk} />
-          <Text style={styles.emptyText}>Tidak ada antrean. Semua pengajuan sudah diproses.</Text>
-        </View>
+        <Text style={styles.empty}>Tidak ada pengajuan yang menunggu. Semua sudah diproses.</Text>
       ) : (
-        requests.map((item) => (
-          <TouchableOpacity
-            key={item.id}
-            activeOpacity={0.7}
-            onPress={() => {
-              select();
-              onSelect(item);
-            }}
-            style={styles.row}
-          >
-            {item.photoUrl ? (
-              <Image source={{ uri: item.photoUrl }} style={styles.thumb} />
-            ) : (
-              <View style={styles.thumbFallback}>
-                <Text style={styles.thumbText}>
-                  {item.userName.substring(0, 2).toUpperCase()}
-                </Text>
-              </View>
+        <>
+        {shown.length > 1 && (
+          <View style={styles.tools}>
+            <TouchableOpacity style={styles.pickAll} onPress={() => { select(); setPicked(allChosen ? [] : shown.map((r) => r.id)); }}
+              accessibilityRole="checkbox" accessibilityState={{ checked: allChosen }}>
+              {box(allChosen)}
+              <Text style={styles.sentence}>{chosen.length ? `${chosen.length} dipilih` : 'Pilih semua'}</Text>
+            </TouchableOpacity>
+            {chosen.length > 0 && <Button title={`Setujui ${chosen.length} pengajuan`} fullWidth={false} loading={processing} onPress={() => setConfirm(true)} />}
+          </View>
+        )}
+        {shown.length === 0 && <Text style={styles.empty}>Tidak ada pengajuan dari departemen ini.</Text>}
+        {shown.map((item) => {
+          const info = requestInfo(item);
+          const on = chosen.includes(item);
+          return (
+            <View key={item.id} style={styles.line}>
+            {shown.length > 1 && (
+              <TouchableOpacity style={styles.pick} onPress={() => { select(); setPicked(on ? picked.filter((id) => id !== item.id) : [...picked, item.id]); }}
+                accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={`Pilih pengajuan ${info.kind} ${item.userName}`}>
+                {box(on)}
+              </TouchableOpacity>
             )}
-            <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={styles.name}>{item.userName}</Text>
-                {item.reason && item.reason.includes('[LEMBUR]') ? (
-                  <View style={styles.otBadge}>
-                    <Feather name="zap" size={10} color="#B45309" style={{ marginRight: 2 }} />
-                    <Text style={styles.otBadgeText}>LEMBUR</Text>
-                  </View>
-                ) : item.reason && item.reason.includes('[TELAT') ? (
-                  <View style={styles.otBadge}>
-                    <Feather name="clock" size={10} color="#B45309" style={{ marginRight: 2 }} />
-                    <Text style={styles.otBadgeText}>TELAT</Text>
-                  </View>
-                ) : item.status === 'sakit' || (item.reason && item.reason.includes('[SAKIT]')) ? (
-                  <View style={styles.sakitBadge}>
-                    <Feather name="activity" size={10} color={colors.danger} style={{ marginRight: 2 }} />
-                    <Text style={styles.sakitBadgeText}>SAKIT</Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text style={styles.sub} numberOfLines={1}>
-                {item.startDate && item.endDate && item.startDate !== item.endDate
-                  ? `${item.startDate} - ${item.endDate}`
-                  : item.date}
-                {item.reason
-                  ? ` • ${item.reason.replace(/^\[TELAT\s+([^\]]+)\]\s*/i, 'Telat $1 — ')}`
-                  : ''}
-              </Text>
-              {item.documentUrl ? (
-                <Text style={styles.docHint}>
-                  <Feather name="paperclip" size={12} /> Ada dokumen pendukung
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={() => {
+                select();
+                onSelect(item);
+              }}
+              style={styles.row}
+              accessibilityRole="button"
+              accessibilityLabel={`Periksa pengajuan ${info.kind} ${item.userName}, ${info.dates}`}
+            >
+              <View style={styles.body}>
+                <Text style={styles.sentence}>
+                  <Text style={styles.name}>{item.userName}</Text> mengajukan {info.kind} untuk {info.dates}
+                  {info.detail ? `, ${info.detail}` : ''}.
                 </Text>
-              ) : null}
+                {info.reason ? <Text style={styles.reason} numberOfLines={2}>Alasan: {info.reason}</Text> : null}
+                {item.documentUrl ? <Text style={styles.reason}>Ada dokumen pendukung.</Text> : null}
+              </View>
+              {item.photoUrl ? <Image source={{ uri: item.photoUrl }} style={styles.thumb} /> : null}
+              <Text style={styles.action}>Periksa</Text>
+            </TouchableOpacity>
             </View>
-            <View style={styles.right}>
-              <Badge type="menunggu" size="sm" />
-              <Feather name="chevron-right" size={16} color={colors.faint} style={{ marginTop: 4 }} />
-            </View>
-          </TouchableOpacity>
-        ))
+          );
+        })}
+        </>
       )}
+      <ConfirmDialog
+        visible={confirm}
+        onClose={() => setConfirm(false)}
+        onConfirm={async () => {
+          setConfirm(false);
+          await onApproveMany(chosen.map((r) => r.id));
+          setPicked([]);
+        }}
+        title={`Setujui ${chosen.length} pengajuan?`}
+        message={chosen.slice(0, 8).map((r) => `${r.userName}, ${requestInfo(r).kind}`).join('; ') + (chosen.length > 8 ? `; dan ${chosen.length - 8} lainnya` : '') + '. Karyawan langsung diberi tahu.'}
+        confirmText="Setujui"
+        cancelText="Kembali"
+        icon="check"
+        variant="primary"
+      />
     </Card>
   );
 };
 
 const styles = StyleSheet.create({
-  emptyBox: {
-    alignItems: 'center',
-    paddingVertical: 28,
-  },
-  emptyText: {
-    fontSize: fontSize.sm,
-    color: colors.muted,
-    marginTop: 10,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
+  empty: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
+  tools: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, minHeight: 52, marginBottom: spacing.sm },
+  pickAll: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 44 },
+  line: { flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderTopColor: colors.border },
+  pick: { width: 44, height: 44, justifyContent: 'center' },
+  checkbox: { width: 24, height: 24, borderRadius: radius.sm, borderWidth: 2, borderColor: colors.muted, alignItems: 'center', justifyContent: 'center' },
+  checkboxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
   row: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    gap: spacing.md,
+    paddingVertical: spacing.md,
   },
-  thumb: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.md,
-    marginRight: 12,
-    backgroundColor: colors.surfaceSoft,
-  },
-  thumbFallback: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.md,
-    backgroundColor: colors.surfaceSoft,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  thumbText: {
-    color: colors.ink,
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  name: {
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  otBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FEF3C7',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: radius.sm,
-  },
-  otBadgeText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#B45309',
-  },
-  sakitBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.izinSoft,
-    borderWidth: 1,
-    borderColor: colors.izinBorder,
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: radius.sm,
-  },
-  sakitBadgeText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: colors.dangerInk,
-  },
-  sub: {
-    fontSize: fontSize.xs,
-    color: colors.muted,
-    marginTop: 2,
-    fontWeight: '600',
-  },
-  docHint: {
-    fontSize: 11,
-    color: colors.primaryDark,
-    fontWeight: '700',
-    marginTop: 2,
-  },
-  right: {
-    alignItems: 'flex-end',
-  },
+  body: { flex: 1, minWidth: 0, gap: 2 },
+  sentence: { fontSize: fontSize.sm, color: colors.ink, lineHeight: 23 },
+  name: { fontWeight: '600' },
+  reason: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
+  thumb: { width: 48, height: 48, borderRadius: radius.md, backgroundColor: colors.surfaceSoft },
+  action: { fontSize: fontSize.sm, fontWeight: '500', color: colors.primaryDark },
 });

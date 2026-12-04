@@ -64,6 +64,8 @@ try {
   const anon = mk();
   const { data: mail } = await anon.rpc('login_email_for', { identifier: `ZZ Emp A ${stamp}` });
   check('login pakai nama -> email (RPC)', mail === empA.email, mail);
+  const { data: wild } = await anon.rpc('login_email_for', { identifier: '%' });
+  check('login_email_for(%) tidak membocorkan email', !wild, wild);
   const { data: anonProf } = await anon.from('profiles').select('id');
   check('anon tidak bisa baca profiles', (anonProf || []).length === 0, `${(anonProf || []).length} baris`);
 
@@ -102,6 +104,7 @@ try {
   const ot = (t) => tryIns({ ...req, start_date: today, end_date: today, reason: '[LEMBUR] ' + t + ' | x' });
   await denied('lembur jam ngawur', ot('17170000 - 20190000 (3020000 Jam)'));
   await denied('lembur jumlah jam palsu', ot('17:00 - 18:00 (9 Jam)'));
+  await denied('lembur 24 jam', ot('00:00 - 23:59 (24 Jam)'));
   await allowed('lembur wajar', ot('17:00 - 19:30 (2.5 Jam)'));
   const leave = (a, b, reason = '[IZIN] x', status = 'izin') => tryIns({ ...req, status, start_date: a, end_date: b, reason });
   await denied('izin melebihi kuota', leave(day(10), day(55)));
@@ -118,6 +121,18 @@ try {
   await denied('memotong izin mundur ke hari yang sudah lewat', cut(day(-2)));
   await allowed('mengakhiri izin lebih awal', cut(day(-1)));
   await allowed('membatalkan izin yang belum mulai', del(future));
+
+  // Data rekan, koordinat, audit trail
+  const { data: seen } = await eA.from('profiles').select('id');
+  check('karyawan hanya lihat profilnya sendiri', seen.length === 1 && seen[0].id === empA.id, `${seen.length} baris`);
+  const { data: mates, error: me } = await eA.rpc('company_colleagues');
+  check('daftar rekan tanpa data pribadi', !me && mates.length === 2 && !('address' in mates[0]), me?.message);
+  const { error: ce } = await sA.from('office_settings').insert({ office_name: 'ZZ', latitude: 200, longitude: 400, radius_meters: 100, company_id: cA.id });
+  check('koordinat mustahil ditolak', !!ce, ce?.message);
+  const { data: pend } = await sA.from('attendances').select('id').eq('user_id', empA.id).eq('approval_status', 'pending').limit(1).single();
+  await sA.from('attendances').update({ approval_status: 'approved' }).eq('id', pend.id);
+  const { data: logs } = await sA.from('audit_logs').select('action').eq('user_id', adminA.id);
+  check('keputusan admin masuk audit trail', (logs || []).some((l) => l.action === 'approve_leave'));
 
   // Storage
   const path = `zztest/${stamp}.txt`;

@@ -1,5 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import {
+  Platform,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Text, TextInput } from '../ui/Text';
+import { IconButton } from '../ui/IconButton';
 import { OfficeSettings } from '../../types/attendance';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -7,9 +14,9 @@ import { MapView } from '../ui/MapView';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { getCurrentLocation } from '../../services/locationService';
 import { Feather } from '@expo/vector-icons';
-import { colors, fontSize, radius, spacing } from '../../theme';
+import { colors, fontSize, radius, spacing, touch } from '../../theme';
 import { select, succeed, fail } from '../../services/feedbackService';
-import { formatTimeInput, startTimeChange } from '../../utils/time';
+import { formatTimeInput, officeHoursError, startTimeChange } from '../../utils/time';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { AttendanceService } from '../../services/attendanceService';
 
@@ -147,8 +154,19 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
 
     if (!cleanStart || !cleanLate || !cleanEnd) {
       setFeedbackDialog({
-        title: 'Format Jam Tidak Valid',
-        message: 'Masukkan jam dengan format JJ:MM yang benar (contoh: 08:00, 10:00, 17:00). Format titik seperti 08.00 juga otomatis diterima.',
+        title: 'Jam belum benar',
+        message: 'Tulis jam masuk, batas telat, dan jam pulang seperti 08:00 atau 17:00.',
+        variant: 'danger',
+      });
+      return;
+    }
+
+    const hoursError = officeHoursError(cleanStart, cleanLate, cleanEnd);
+    if (hoursError || visibleOffices.length === 0) {
+      fail();
+      setFeedbackDialog({
+        title: hoursError ? 'Jam kerja belum benar' : 'Belum ada kantor',
+        message: hoursError || 'Tambahkan kantor dulu, lalu simpan jam kerjanya lagi.',
         variant: 'danger',
       });
       return;
@@ -157,7 +175,7 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
     setSavingGlobalHours(true);
     try {
       for (const off of visibleOffices) {
-        await onUpdate(off.id, {
+        const res = await onUpdate(off.id, {
           officeName: off.officeName,
           latitude: off.latitude,
           longitude: off.longitude,
@@ -168,21 +186,22 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
           lateDeadline: cleanLate,
           address: off.address,
         });
+        if (!res.success) throw new Error(`${off.officeName}: ${res.message}`);
       }
       setGlobalStart(cleanStart);
       setGlobalEnd(cleanEnd);
       setGlobalLate(cleanLate);
       succeed();
       setFeedbackDialog({
-        title: 'Jam Kerja Global Disimpan',
-        message: `Jam kerja global cabang berhasil diatur ke ${cleanStart} - ${cleanEnd} WIB (Batas ${cleanLate}). Berlaku untuk semua titik kantor.`,
+        title: 'Jam kerja disimpan',
+        message: `Semua kantor sekarang masuk ${cleanStart}, telat setelah ${cleanLate}, dan pulang ${cleanEnd} WIB.`,
         variant: 'primary',
       });
     } catch (err: any) {
       fail();
       setFeedbackDialog({
-        title: 'Gagal Menyimpan',
-        message: err?.message || 'Gagal memperbarui jam kerja global.',
+        title: 'Gagal menyimpan',
+        message: err?.message || 'Jam kerja gagal disimpan.',
         variant: 'danger',
       });
     } finally {
@@ -303,7 +322,7 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
     const q = addressQuery.trim();
     if (!q) {
       setFeedbackDialog({
-        title: 'Alamat Kosong',
+        title: 'Alamat belum diisi',
         message: 'Ketik nama jalan atau daerah yang ingin dicari (contoh: Jl. Western Village, Surabaya).',
         variant: 'danger',
       });
@@ -323,8 +342,8 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
       }));
       succeed();
       setFeedbackDialog({
-        title: 'Koordinat Terdeteksi',
-        message: `Berhasil mendeteksi koordinat: ${lat}, ${lng}`,
+        title: 'Koordinat terbaca',
+        message: `Titik dipindahkan ke ${lat}, ${lng}.`,
         variant: 'primary',
       });
       return;
@@ -397,23 +416,23 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
         }));
         succeed();
         setFeedbackDialog({
-          title: 'Lokasi Ditemukan',
-          message: `Titik koordinat berhasil disesuaikan ke:\n${foundItem.display_name}`,
+          title: 'Lokasi ditemukan',
+          message: `Titik dipindahkan ke:\n${foundItem.display_name}`,
           variant: 'primary',
         });
       } else {
         fail();
         setFeedbackDialog({
-          title: 'Tidak Ditemukan',
-          message: `Alamat tidak ditemukan. Coba ketik nama jalan utama dan kotanya saja, contoh:\n"Jl. Jenderal Sudirman, Jakarta" atau "Jl. Pemuda, Surabaya".`,
+          title: 'Alamat tidak ditemukan',
+          message: `Coba ketik nama jalan utama dan kotanya saja, contoh:\n"Jl. Jenderal Sudirman, Jakarta" atau "Jl. Pemuda, Surabaya".`,
           variant: 'danger',
         });
       }
     } catch {
       fail();
       setFeedbackDialog({
-        title: 'Pencarian Gagal',
-        message: 'Gagal terhubung ke layanan geocoding. Pastikan koneksi internet aktif.',
+        title: 'Pencarian gagal',
+        message: 'Tidak bisa menghubungi layanan peta. Periksa koneksi internet, lalu coba lagi.',
         variant: 'danger',
       });
     } finally {
@@ -427,7 +446,7 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
     setFetchingGps(false);
     if (errorMsg) {
       setFeedbackDialog({
-        title: 'GPS',
+        title: 'Lokasi Anda belum terbaca',
         message: errorMsg,
         variant: 'danger',
       });
@@ -442,15 +461,15 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
     if (!form.officeName.trim()) {
       setFeedbackDialog({
         title: 'Belum lengkap',
-        message: 'Isi nama kantor dulu, contoh: Kantor Pusat / Cabang Sidoarjo.',
+        message: 'Isi nama kantor dulu, contoh: Kantor Pusat atau Cabang Sidoarjo.',
         variant: 'danger',
       });
       return;
     }
     if (!isFinite(lat) || !isFinite(lng) || !Number.isInteger(rad) || rad <= 0) {
       setFeedbackDialog({
-        title: 'Tidak valid',
-        message: 'Periksa koordinat dan radius (bilangan bulat meter).',
+        title: 'Lokasi atau jarak belum benar',
+        message: 'Periksa koordinat kantor, dan isi jarak absen dengan angka bulat dalam meter.',
         variant: 'danger',
       });
       return;
@@ -465,8 +484,8 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
       const cleanEnd = normalizeTimeString(form.workEndTime);
       if (!cleanStart || !cleanLate || !cleanEnd) {
         setFeedbackDialog({
-          title: 'Format Jam Custom Tidak Valid',
-          message: 'Periksa jam kerja custom pada titik ini. Gunakan format JJ:MM (contoh: 08:30).',
+          title: 'Jam belum benar',
+          message: 'Periksa jam khusus kantor ini. Tulis seperti 08:30.',
           variant: 'danger',
         });
         return;
@@ -478,6 +497,12 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
       workStart = normalizeTimeString(globalStart) || '08:00';
       lateDead = normalizeTimeString(globalLate) || '10:00';
       workEnd = normalizeTimeString(globalEnd) || '17:00';
+    }
+
+    const hoursError = officeHoursError(workStart, lateDead, workEnd);
+    if (hoursError) {
+      setFeedbackDialog({ title: 'Jam kerja belum benar', message: hoursError, variant: 'danger' });
+      return;
     }
 
     setSaving(true);
@@ -541,284 +566,183 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
     });
   };
 
+  const timeField = (label: string, value: string, placeholder: string, onChangeText: (v: string) => void) => (
+    <View style={styles.timeField}>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput
+        style={styles.input}
+        value={value}
+        onChangeText={onChangeText}
+        keyboardType="number-pad"
+        maxLength={5}
+        placeholder={placeholder}
+        placeholderTextColor={colors.muted}
+        accessibilityLabel={label}
+      />
+    </View>
+  );
+
   return (
     <View>
-      {/* Card Jam Kerja Kantor Global (Default Cabang) */}
-      <Card
-        title="Jam Kerja Global Kantor (Default Cabang)"
-        subtitle="Berlaku otomatis ke seluruh titik kantor yang tidak memakai jam kerja custom"
-        icon="clock"
-        style={{ marginBottom: spacing.md }}
-      >
-        <View style={styles.globalHoursGrid}>
-          <View style={styles.globalHoursCol}>
-            <Text style={styles.globalHoursLabel}>Jam Masuk</Text>
-            <TextInput
-              style={styles.globalHoursInput}
-              value={globalStart}
-              onChangeText={(v) => {
-                const p = startTimeChange(v);
-                setGlobalStart(p.start);
-                if (p.late) setGlobalLate(p.late);
-                if (p.end) setGlobalEnd(p.end);
-              }}
-              keyboardType="number-pad"
-              maxLength={5}
-              placeholder="08:00"
-              placeholderTextColor={colors.faint}
-            />
-          </View>
-          <View style={styles.globalHoursCol}>
-            <Text style={styles.globalHoursLabel}>Batas Terlambat</Text>
-            <TextInput
-              style={styles.globalHoursInput}
-              value={globalLate}
-              onChangeText={(v) => setGlobalLate(formatTimeInput(v))}
-              keyboardType="number-pad"
-              maxLength={5}
-              placeholder="08:30"
-              placeholderTextColor={colors.faint}
-            />
-          </View>
-          <View style={styles.globalHoursCol}>
-            <Text style={styles.globalHoursLabel}>Jam Pulang</Text>
-            <TextInput
-              style={styles.globalHoursInput}
-              value={globalEnd}
-              onChangeText={(v) => setGlobalEnd(formatTimeInput(v))}
-              keyboardType="number-pad"
-              maxLength={5}
-              placeholder="16:00"
-              placeholderTextColor={colors.faint}
-            />
-          </View>
-        </View>
-
-        <Text style={[styles.globalHoursLabel, { marginTop: 14, marginBottom: 6 }]}>Absen masuk paling awal</Text>
-        <SelectDropdown
-          options={EARLY_OPTIONS}
-          value={earlyValue}
-          onChange={saveEarly}
-          icon="unlock"
-          accessibilityLabel="Absen masuk paling awal"
-        />
-        <Text style={{ fontSize: 11, marginTop: 4, color: earlyMsg && !earlyMsg.ok ? colors.danger : colors.muted }}>
-          {earlyMsg?.text ||
-            'Berlaku untuk jam kantor dan semua shift. Contoh: jam masuk 08:00 dengan batas 30 menit, absen dibuka 07:30. Lembur di hari libur tidak dibatasi.'}
-        </Text>
-
-        <View style={{ marginTop: 14, flexDirection: 'row', justifyContent: 'flex-end' }}>
-          <Button
-            title={savingGlobalHours ? 'Menyimpan...' : 'Simpan Jam Kerja Global'}
-            icon="check"
-            variant="primary"
-            loading={savingGlobalHours}
-            onPress={handleSaveGlobalHours}
-          />
-        </View>
-      </Card>
-
-      <Card title={`Titik Kantor (${visibleOffices.length})`} icon="map-pin" subtitle="Tambah cabang, atur radius tiap titik">
+      <Card title="Peta dan daftar kantor" subtitle="Karyawan bisa absen di kantor bila berada di dalam lingkaran pada peta.">
         {/* Peta semua titik */}
-        <View style={styles.mapBox}>
-          <MapView
-            userLat={previewLat}
-            userLng={previewLng}
-            officeLat={previewLat}
-            officeLng={previewLng}
-            radiusMeters={previewRad}
-            offices={visibleOffices}
-            activeOfficeId={editingId}
-            mainColor={form.color}
-            height={320}
-            interactivePicker={showForm}
-            onLocationSelect={(lat, lng) =>
-              setForm((f) => ({ ...f, latitude: lat.toFixed(6), longitude: lng.toFixed(6) }))
-            }
-          />
-        </View>
-        <Text style={styles.hint}>
+        <MapView
+          userLat={previewLat}
+          userLng={previewLng}
+          officeLat={previewLat}
+          officeLng={previewLng}
+          radiusMeters={previewRad}
+          offices={visibleOffices}
+          activeOfficeId={editingId}
+          mainColor={form.color}
+          height={320}
+          interactivePicker={showForm}
+          onLocationSelect={(lat, lng) =>
+            setForm((f) => ({ ...f, latitude: lat.toFixed(6), longitude: lng.toFixed(6) }))
+          }
+        />
+        <Text style={styles.mapHint}>
           {showForm
-            ? 'Mode Edit Aktif: Pin navigasi dapat ditahan & digeser bebas atau ketuk peta untuk menaruh titik kantor.'
-            : 'Mode Tinjau: Pin terkunci. Tekan tombol "+ Tambah titik baru" atau "Ubah" di bawah untuk mengedit posisi.'}
+            ? 'Geser pin atau ketuk peta untuk menentukan letak kantor.'
+            : 'Untuk memindahkan letak kantor, tekan ikon pensil di kantornya.'}
         </Text>
 
         {/* Daftar titik */}
         {visibleOffices.length === 0 ? (
-          <View style={styles.emptyBox}>
-            <Feather name="alert-triangle" size={26} color={colors.warning} style={{ marginBottom: 6 }} />
-            <Text style={styles.emptyTitle}>Lokasi Kantor Cabang Belum Dikonfigurasi</Text>
-            <Text style={styles.emptySub}>
-              Sebagai admin cabang pertama, Anda harus menginput titik lokasi kantor dan jam kerja operasional terlebih dahulu pada form di bawah agar sistem presensi karyawan dapat mulai digunakan.
-            </Text>
+          <View style={styles.officeRow}>
+            <View style={styles.officeInfo}>
+              <Text style={styles.officeName}>Belum ada kantor</Text>
+              <Text style={styles.hint}>Isi lokasi dan jam kerja kantor pertama di bawah supaya karyawan bisa mulai absen.</Text>
+            </View>
           </View>
         ) : (
-          visibleOffices.map((office) => {
-            const active = editingId === office.id;
-            return (
-              <View key={office.id} style={[styles.officeRow, active && styles.officeRowActive]}>
-                <TouchableOpacity style={styles.officeInfo} activeOpacity={0.7} onPress={() => startEdit(office)}>
-                  <View style={[styles.officeDot, { backgroundColor: office.color }]} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.officeName}>{office.officeName}</Text>
-                    {office.address ? (
-                      <Text style={styles.officeAddress} numberOfLines={1}>
-                        Alamat: {office.address}
-                      </Text>
-                    ) : null}
-                    <Text style={styles.officeSub}>
-                      {office.latitude.toFixed(5)}, {office.longitude.toFixed(5)} • radius {office.radiusMeters} m
-                    </Text>
-                    <Text style={styles.officeHours}>
-                      Jam Kerja: {office.workStartTime || '08:00'} - {office.workEndTime || '17:00'} WIB (Batas {office.lateDeadline || '10:00'})
-                    </Text>
-                  </View>
-                  <Feather name="chevron-right" size={18} color={colors.faint} />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => handleDelete(office)}
-                  hitSlop={10}
-                  style={styles.deleteBtn}
-                  disabled={deletingId === office.id}
-                >
-                  <Text style={styles.deleteText}>{deletingId === office.id ? 'Menghapus...' : 'Hapus'}</Text>
-                </TouchableOpacity>
+          visibleOffices.map((office) => (
+            <View key={office.id} style={styles.officeRow}>
+              {/* Warna sama dengan lingkaran kantor ini di peta */}
+              <View style={[styles.officeKey, { backgroundColor: office.color }]} />
+              <View style={styles.officeInfo}>
+                <Text style={styles.officeName}>
+                  {office.officeName}
+                  {editingId === office.id ? <Text style={styles.editing}>, sedang diubah</Text> : null}
+                </Text>
+                {office.address ? <Text style={styles.hint} numberOfLines={2}>{office.address}</Text> : null}
+                <Text style={styles.hint}>
+                  Jarak absen {office.radiusMeters} m, masuk {office.workStartTime || '08:00'}, telat setelah {office.lateDeadline || '10:00'}, pulang {office.workEndTime || '17:00'} WIB
+                </Text>
+                <View style={styles.officeActions}>
+                  <IconButton icon="edit-2" label={'Edit ' + office.officeName} onPress={() => startEdit(office)} />
+                  <IconButton icon="trash-2" danger label={'Hapus ' + office.officeName} disabled={deletingId === office.id} onPress={() => handleDelete(office)} />
+                </View>
               </View>
-            );
-          })
+            </View>
+          ))
         )}
 
-        <Button
-          title={visibleOffices.length === 0 ? 'Input Titik Kantor Sekarang' : 'Tambah titik baru'}
-          variant="outline"
-          icon="plus"
-          onPress={startAdd}
-          style={styles.addBtn}
-        />
+        <Button title="Tambah kantor" variant="outline" onPress={startAdd} fullWidth={false} style={styles.startBtn} />
       </Card>
 
       {showForm && (
-      <View nativeID="geofence-form-card" style={{ marginTop: spacing.md }}>
-      <Card title={editingId ? `Ubah: ${editing?.officeName}` : 'Tambah Titik Kantor Baru'} icon={editingId ? 'edit' : 'plus-circle'}>
-        {/* Banner Panduan Interaktif */}
-        <View style={styles.guideBanner}>
-          <Feather name="navigation" size={16} color={colors.primary} style={{ marginTop: 2, marginRight: 8 }} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.guideTitle}>
-              {editingId ? 'Panduan Ubah Titik Kantor' : 'Panduan Tambah Titik Kantor Baru'}
-            </Text>
-            <Text style={styles.guideText}>
-              1. Ketik nama jalan di kolom cari alamat lalu tekan Cari (atau tahan & geser pin navigasi pada peta di atas).{'\n'}
-              2. Atur radius batas presensi (disarankan 100 - 150 meter) dan jam kerja operasional.{'\n'}
-              3. Tekan tombol "Simpan Titik Kantor" di bawah.
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Nama kantor</Text>
-          <TextInput
-            style={styles.input}
-            value={form.officeName}
-            onChangeText={(v) => setForm((f) => ({ ...f, officeName: v }))}
-            placeholder="Contoh: Kantor Pusat, Cabang Sidoarjo"
-          />
-        </View>
-
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Cari Alamat Jalan (Geocoding)</Text>
-          <View style={styles.addressSearchRow}>
+      <View nativeID="geofence-form-card">
+      <Card title={editingId ? `Ubah ${editing?.officeName}` : 'Tambah kantor'}>
+        <View style={styles.form}>
+          <View style={styles.cols}>
+          <View style={styles.col}>
+          <View>
+            <Text style={styles.label}>Nama kantor</Text>
             <TextInput
-              style={[styles.input, { flex: 1, minHeight: 48 }]}
-              value={addressQuery}
-              onChangeText={setAddressQuery}
-              placeholder="Contoh: Jl. Jenderal Sudirman No. 10..."
-              placeholderTextColor={colors.faint}
-              onSubmitEditing={handleSearchAddress}
+              style={styles.input}
+              value={form.officeName}
+              onChangeText={(v) => setForm((f) => ({ ...f, officeName: v }))}
+              placeholder="Contoh: Kantor Pusat"
+              placeholderTextColor={colors.muted}
+              accessibilityLabel="Nama kantor"
             />
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={handleSearchAddress}
-              disabled={searchingAddress}
-              style={styles.searchAddrBtn}
-            >
-              <Feather name="search" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
-              <Text style={styles.searchAddrBtnText}>{searchingAddress ? 'Mencari...' : 'Cari'}</Text>
-            </TouchableOpacity>
           </View>
-          {form.address ? (
-            <View style={styles.foundAddressBox}>
-              <Feather name="map-pin" size={13} color={colors.primary} style={{ marginTop: 2, marginRight: 6 }} />
-              <Text style={styles.foundAddressText}>{form.address}</Text>
-            </View>
-          ) : null}
-          <Text style={styles.hint}>
-            Ketik alamat/nama jalan lalu tekan Cari untuk otomatis menaruh pin peta dan koordinat.
-          </Text>
-        </View>
 
-        {/* Input Koordinat Lat & Lng (Sekali Paste dari Google Maps) */}
-        <View style={styles.formGroup}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-            <Text style={styles.label}>Koordinat Titik Kantor</Text>
-            <Text style={styles.coordPasteHint}>Bisa paste 1 baris dari Google Maps</Text>
-          </View>
-          <View style={styles.row}>
-            <View style={[styles.formGroup, { flex: 1, marginRight: 6, marginBottom: 0 }]}>
-              <Text style={styles.subLabel}>Latitude (Lintang)</Text>
+          <View>
+            <Text style={styles.label}>Cari alamat</Text>
+            <View style={styles.row}>
               <TextInput
-                style={styles.input}
-                value={form.latitude}
-                onChangeText={handleLatChange}
-                placeholder="Contoh: -7.2375 atau paste format lengkap"
-                placeholderTextColor={colors.faint}
+                style={[styles.input, styles.grow]}
+                value={addressQuery}
+                onChangeText={setAddressQuery}
+                placeholder="Contoh: Jl. Pemuda, Surabaya"
+                placeholderTextColor={colors.muted}
+                accessibilityLabel="Cari alamat"
+                onSubmitEditing={handleSearchAddress}
+              />
+              <Button
+                title={searchingAddress ? 'Mencari...' : 'Cari'}
+                variant="outline"
+                fullWidth={false}
+                disabled={searchingAddress}
+                onPress={handleSearchAddress}
               />
             </View>
-            <View style={[styles.formGroup, { flex: 1, marginLeft: 6, marginBottom: 0 }]}>
-              <Text style={styles.subLabel}>Longitude (Bujur)</Text>
-              <TextInput
-                style={styles.input}
-                value={form.longitude}
-                onChangeText={handleLngChange}
-                placeholder="Contoh: 112.6347"
-                placeholderTextColor={colors.faint}
-              />
-            </View>
+            <Text style={styles.fieldHint}>
+              {form.address ? 'Alamat terpilih: ' + form.address : 'Pin di peta akan pindah ke alamat yang ditemukan.'}
+            </Text>
+            <Button
+              title={fetchingGps ? 'Mencari lokasi...' : 'Pakai lokasi saya sekarang'}
+              variant="outline"
+              loading={fetchingGps}
+              onPress={handleUseCurrentGps}
+              fullWidth={false}
+              style={styles.startBtn}
+            />
           </View>
-        </View>
 
-        <Button
-          title={fetchingGps ? 'Mengambil GPS...' : 'Pakai GPS Lokasi Saya Saat Ini'}
-          variant="outline"
-          icon="crosshair"
-          loading={fetchingGps}
-          onPress={handleUseCurrentGps}
-          style={styles.gpsBtn}
-        />
+          <View>
+            <View style={styles.row}>
+              <View style={styles.grow}>
+                <Text style={styles.label}>Garis lintang</Text>
+                <TextInput
+                  style={styles.input}
+                  value={form.latitude}
+                  onChangeText={handleLatChange}
+                  placeholder="-7.237500"
+                  placeholderTextColor={colors.muted}
+                  accessibilityLabel="Garis lintang"
+                />
+              </View>
+              <View style={styles.grow}>
+                <Text style={styles.label}>Garis bujur</Text>
+                <TextInput
+                  style={styles.input}
+                  value={form.longitude}
+                  onChangeText={handleLngChange}
+                  placeholder="112.634700"
+                  placeholderTextColor={colors.muted}
+                  accessibilityLabel="Garis bujur"
+                />
+              </View>
+            </View>
+            <Text style={styles.fieldHint}>Terisi otomatis dari peta. Koordinat dari Google Maps bisa ditempel sekaligus di salah satu kolom.</Text>
+          </View>
 
-        {/* Baris Berdampingan Rapi: Radius & Warna Titik */}
-        <View style={[styles.row, { marginBottom: 14 }]}>
-          <View style={[styles.formGroup, { flex: 1, marginRight: 8, marginBottom: 0 }]}>
-            <Text style={styles.label}>Radius Batas Absen</Text>
-            <View style={styles.radiusRow}>
+          </View>
+          <View style={styles.col}>
+          <View>
+            <Text style={styles.label}>Jarak absen dari titik kantor</Text>
+            <View style={[styles.row, { alignItems: 'center' }]}>
               <TextInput
-                style={[styles.input, styles.radiusInput, { flex: 1 }]}
+                style={[styles.input, { width: 110 }]}
                 value={form.radiusMeters}
                 onChangeText={(v) => setForm((f) => ({ ...f, radiusMeters: v.replace(/[^0-9]/g, '') }))}
                 keyboardType="numeric"
                 placeholder="150"
+                placeholderTextColor={colors.muted}
+                accessibilityLabel="Jarak absen dari titik kantor, dalam meter"
               />
-              <View style={styles.unitBox}>
-                <Text style={styles.unitText}>meter</Text>
-              </View>
+              <Text style={styles.unit}>meter</Text>
             </View>
-            <Text style={styles.fieldHintText}>Standar toleransi: 100 - 150 m</Text>
+            <Text style={styles.fieldHint}>Disarankan 100 sampai 150 meter.</Text>
           </View>
 
-          <View style={[styles.formGroup, { flex: 1, marginLeft: 8, marginBottom: 0 }]}>
-            <Text style={styles.label}>Warna Penanda Titik</Text>
+          <View>
+            <Text style={styles.label}>Warna di peta</Text>
             <View style={styles.swatchRow}>
-              {OFFICE_COLORS.map((c) => (
+              {OFFICE_COLORS.map((c, n) => (
                 <TouchableOpacity
                   key={c}
                   activeOpacity={0.8}
@@ -826,138 +750,140 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
                     select();
                     setForm((f) => ({ ...f, color: c }));
                   }}
-                  style={[
-                    styles.swatch,
-                    { backgroundColor: c },
-                    form.color === c && styles.swatchActive,
-                  ]}
-                  hitSlop={6}
+                  style={[styles.swatch, { backgroundColor: c }, form.color === c && styles.swatchActive]}
+                  accessibilityRole="button"
+                  accessibilityLabel={'Warna ' + (n + 1)}
+                  accessibilityState={{ selected: form.color === c }}
                 >
-                  {form.color === c && <Feather name="check" size={14} color="#FFFFFF" />}
+                  {form.color === c && <Feather name="check" size={18} color={colors.surface} />}
                 </TouchableOpacity>
               ))}
             </View>
-            <Text style={styles.fieldHintText}>Penanda di daftar kantor</Text>
-          </View>
-        </View>
-
-        {/* Jam Operasional & Shift (Global Cabang vs Custom Override) */}
-        <View style={styles.formGroup}>
-          <Text style={styles.label}>Jam Operasional & Shift</Text>
-          <View style={styles.shiftToggleRow}>
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => {
-                select();
-                setIsCustomHours(false);
-                setForm((f) => ({ ...f, workStartTime: '08:00', lateDeadline: '10:00', workEndTime: '17:00' }));
-              }}
-              style={[styles.shiftToggleBtn, !isCustomHours && styles.shiftToggleBtnActive]}
-            >
-              <Feather name="globe" size={13} color={!isCustomHours ? colors.primaryDark : colors.muted} style={{ marginRight: 6 }} />
-              <Text style={[styles.shiftToggleText, !isCustomHours && styles.shiftToggleTextActive]}>
-                Ikuti Jam Global Cabang
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => {
-                select();
-                setIsCustomHours(true);
-              }}
-              style={[styles.shiftToggleBtn, isCustomHours && styles.shiftToggleBtnActive]}
-            >
-              <Feather name="sliders" size={13} color={isCustomHours ? colors.primaryDark : colors.muted} style={{ marginRight: 6 }} />
-              <Text style={[styles.shiftToggleText, isCustomHours && styles.shiftToggleTextActive]}>
-                Custom Titik Ini (Override)
-              </Text>
-            </TouchableOpacity>
           </View>
 
-          {!isCustomHours ? (
-            <View style={styles.globalHoursBox}>
-              <Feather name="check-circle" size={15} color={colors.primary} style={{ marginRight: 8, marginTop: 1 }} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.globalHoursTitle}>Jam Default Cabang Aktif (08:00 - 17:00 WIB)</Text>
-                <Text style={styles.globalHoursSub}>Masuk: 08:00 • Batas Terlambat: 10:00 • Buka Pulang: 17:00 WIB</Text>
-              </View>
+          {/* Jam Operasional & Shift (Global Cabang vs Custom Override) */}
+          <View>
+            <Text style={styles.label}>Jam kerja kantor ini</Text>
+            <View style={styles.choices}>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => {
+                  select();
+                  setIsCustomHours(false);
+                  setForm((f) => ({ ...f, workStartTime: '08:00', lateDeadline: '10:00', workEndTime: '17:00' }));
+                }}
+                style={[styles.choice, !isCustomHours && styles.choiceOn]}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: !isCustomHours }}
+              >
+                <Text style={[styles.choiceText, !isCustomHours && styles.choiceTextOn]}>Ikuti jam kerja kantor</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => {
+                  select();
+                  setIsCustomHours(true);
+                }}
+                style={[styles.choice, isCustomHours && styles.choiceOn]}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: isCustomHours }}
+              >
+                <Text style={[styles.choiceText, isCustomHours && styles.choiceTextOn]}>Jam khusus</Text>
+              </TouchableOpacity>
             </View>
-          ) : (
-            <View style={styles.customHoursCard}>
-              <View style={styles.row}>
-                <View style={[styles.formGroup, { flex: 1, marginRight: 4, marginBottom: 0 }]}>
-                  <Text style={styles.subLabel}>Jam Masuk</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={form.workStartTime}
-                    onChangeText={(v) => {
-                      const p = startTimeChange(v);
-                      setForm((f) => ({
-                        ...f,
-                        workStartTime: p.start,
-                        ...(p.late ? { lateDeadline: p.late } : {}),
-                        ...(p.end ? { workEndTime: p.end } : {}),
-                      }));
-                    }}
-                    keyboardType="number-pad"
-                    maxLength={5}
-                    placeholder="08:00"
-                    placeholderTextColor={colors.faint}
-                  />
-                </View>
-                <View style={[styles.formGroup, { flex: 1, marginHorizontal: 4, marginBottom: 0 }]}>
-                  <Text style={styles.subLabel}>Batas Telat</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={form.lateDeadline}
-                    onChangeText={(v) => setForm((f) => ({ ...f, lateDeadline: formatTimeInput(v) }))}
-                    keyboardType="number-pad"
-                    maxLength={5}
-                    placeholder="08:30"
-                    placeholderTextColor={colors.faint}
-                  />
-                </View>
-                <View style={[styles.formGroup, { flex: 1, marginLeft: 4, marginBottom: 0 }]}>
-                  <Text style={styles.subLabel}>Jam Pulang</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={form.workEndTime}
-                    onChangeText={(v) => setForm((f) => ({ ...f, workEndTime: formatTimeInput(v) }))}
-                    keyboardType="number-pad"
-                    maxLength={5}
-                    placeholder="16:00"
-                    placeholderTextColor={colors.faint}
-                  />
-                </View>
-              </View>
-              <Text style={styles.customHoursHint}>Jam khusus ini akan meng-override jam operasional default cabang.</Text>
-            </View>
-          )}
-        </View>
 
-        <Button
-          title={saving ? 'Menyimpan...' : editingId ? 'Simpan perubahan' : 'Simpan titik'}
-          variant="primary"
-          icon="save"
-          loading={saving}
-          onPress={handleSave}
-        />
-        {showForm && (
-          <Button title="Batalkan" variant="outline" onPress={cancelForm} style={styles.cancelBtn} />
-        )}
+            {!isCustomHours ? (
+              // Nilai yang sama dengan yang dipakai handleSave
+              <Text style={styles.fieldHint}>
+                Masuk {normalizeTimeString(globalStart) || '08:00'}, telat setelah {normalizeTimeString(globalLate) || '10:00'}, pulang {normalizeTimeString(globalEnd) || '17:00'} WIB.
+              </Text>
+            ) : (
+              <View style={[styles.row, { marginTop: spacing.md }]}>
+                {timeField('Jam masuk', form.workStartTime, '08:00', (v) => {
+                  const p = startTimeChange(v);
+                  setForm((f) => ({
+                    ...f,
+                    workStartTime: p.start,
+                    ...(p.late ? { lateDeadline: p.late } : {}),
+                    ...(p.end ? { workEndTime: p.end } : {}),
+                  }));
+                })}
+                {timeField('Telat setelah', form.lateDeadline, '08:30', (v) => setForm((f) => ({ ...f, lateDeadline: formatTimeInput(v) })))}
+                {timeField('Jam pulang', form.workEndTime, '16:00', (v) => setForm((f) => ({ ...f, workEndTime: formatTimeInput(v) })))}
+              </View>
+            )}
+          </View>
+
+          </View>
+          </View>
+
+          <View style={[styles.row, styles.actions]}>
+            <Button title="Batal" variant="outline" onPress={cancelForm} fullWidth={false} style={styles.grow} />
+            <Button
+              title={editingId ? 'Simpan perubahan' : 'Simpan kantor'}
+              loading={saving}
+              onPress={handleSave}
+              fullWidth={false}
+              style={styles.growWide}
+            />
+          </View>
+        </View>
       </Card>
       </View>
       )}
+
+      <Card
+        title="Jam kerja kantor"
+        subtitle="Saat disimpan, jam ini dipasang ke semua kantor, termasuk yang punya jam khusus."
+      >
+        <View style={styles.cols}>
+        <View style={styles.col}>
+          <View style={styles.row}>
+            {timeField('Jam masuk', globalStart, '08:00', (v) => {
+              const p = startTimeChange(v);
+              setGlobalStart(p.start);
+              if (p.late) setGlobalLate(p.late);
+              if (p.end) setGlobalEnd(p.end);
+            })}
+            {timeField('Telat setelah', globalLate, '08:30', (v) => setGlobalLate(formatTimeInput(v)))}
+            {timeField('Jam pulang', globalEnd, '16:00', (v) => setGlobalEnd(formatTimeInput(v)))}
+          </View>
+          <Button
+            title="Simpan jam kerja"
+            loading={savingGlobalHours}
+            onPress={handleSaveGlobalHours}
+            fullWidth={false}
+            style={{ alignSelf: 'flex-start' }}
+          />
+        </View>
+
+        <View style={styles.col}>
+          <View>
+          <Text style={styles.label}>Absen masuk paling awal</Text>
+          <SelectDropdown
+            options={EARLY_OPTIONS}
+            value={earlyValue}
+            onChange={saveEarly}
+            icon="clock"
+            accessibilityLabel="Absen masuk paling awal"
+          />
+          <Text style={[styles.fieldHint, earlyMsg && { color: earlyMsg.ok ? colors.successInk : colors.dangerInk }]}>
+            {earlyMsg?.text ||
+              'Langsung tersimpan saat dipilih. Berlaku untuk jam kantor dan semua shift, kecuali lembur di hari libur.'}
+          </Text>
+          </View>
+        </View>
+        </View>
+      </Card>
 
       {/* Dialog Konfirmasi Hapus Titik Kantor */}
       <ConfirmDialog
         visible={!!officeToDelete}
         onClose={() => setOfficeToDelete(null)}
         onConfirm={confirmDeleteOffice}
-        title="Hapus Titik Kantor?"
-        message={`Titik "${officeToDelete?.officeName}" akan dihapus. Presensi lama yang tercatat di sini tidak ikut terhapus.`}
-        confirmText="Ya, Hapus"
+        title="Hapus kantor ini?"
+        message={`${officeToDelete?.officeName} akan dihapus. Presensi lama yang tercatat di sini tidak ikut terhapus.`}
+        confirmText="Ya, hapus"
         cancelText="Batal"
         icon="trash-2"
         variant="danger"
@@ -980,244 +906,44 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
 };
 
 const styles = StyleSheet.create({
-  mapBox: { marginBottom: 8 },
-  hint: { fontSize: fontSize.xs, color: colors.muted, fontWeight: '600', marginBottom: 12 },
-  officeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    marginBottom: 8,
-    backgroundColor: colors.surface,
-  },
-  officeRowActive: { borderColor: colors.primary },
-  officeInfo: { flex: 1, flexDirection: 'row', alignItems: 'center', padding: 12 },
-  officeDot: { width: 12, height: 12, borderRadius: 6, backgroundColor: colors.primary, marginRight: 10 },
-  officeName: { fontSize: fontSize.sm, fontWeight: '700', color: colors.ink },
-  officeAddress: { fontSize: fontSize.xs, color: colors.muted, marginTop: 1, fontWeight: '500' },
-  officeSub: { fontSize: fontSize.xs, color: colors.muted, marginTop: 2, fontWeight: '600' },
-  officeHours: { fontSize: fontSize.xs, color: colors.primaryDark, marginTop: 3, fontWeight: '700' },
-  addressSearchRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
-  searchAddrBtn: {
-    backgroundColor: colors.primary,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: radius.sm,
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginLeft: 8,
-    minHeight: 48,
-  },
-  searchAddrBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: fontSize.xs },
-  foundAddressBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: colors.primarySoft,
-    padding: 8,
-    borderRadius: radius.sm,
-    marginBottom: 6,
-  },
-  foundAddressText: {
-    fontSize: fontSize.xs,
-    color: colors.primaryDark,
-    fontWeight: '600',
-    flex: 1,
-    lineHeight: 16,
-  },
-  emptyBox: {
-    padding: 20,
-    backgroundColor: '#FFFBEB',
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  emptyTitle: {
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: '#92400E',
-    marginBottom: 4,
-    textAlign: 'center',
-  },
-  emptySub: {
-    fontSize: fontSize.xs,
-    color: '#B45309',
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-  deleteBtn: { paddingVertical: 8, paddingHorizontal: 10, marginRight: 8, borderWidth: 1, borderColor: '#E8B4B4', borderRadius: radius.sm, backgroundColor: '#FFF8F8' },
-  deleteText: { color: colors.danger, fontSize: fontSize.xs, fontWeight: '700' },
-  addBtn: { marginTop: 4, marginBottom: 4 },
-  formGroup: { marginBottom: 12 },
-  label: { fontSize: fontSize.xs, fontWeight: '700', color: colors.ink, marginBottom: 4 },
-  subLabel: { fontSize: fontSize.xs, fontWeight: '600', color: colors.muted, marginBottom: 4 },
+  mapHint: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22, marginTop: spacing.sm, marginBottom: spacing.md },
+  officeRow: { flexDirection: 'row', gap: spacing.sm, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.border },
+  officeKey: { width: 14, height: 14, borderRadius: 7, marginTop: 4 },
+  officeInfo: { flex: 1, minWidth: 0 },
+  officeName: { fontSize: fontSize.sm, fontWeight: '600', color: colors.ink, lineHeight: 22 },
+  editing: { fontWeight: '500', color: colors.primaryDark },
+  hint: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22, fontVariant: ['tabular-nums'] },
+  officeActions: { flexDirection: 'row', marginLeft: -12, marginBottom: 4 },
+  startBtn: { alignSelf: 'flex-start', marginTop: spacing.sm },
+  form: { gap: spacing.lg },
+  // Dua kolom di laptop, satu di HP
+  cols: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.xxl, rowGap: spacing.lg },
+  col: { flexGrow: 1, flexShrink: 1, flexBasis: 300, minWidth: 0, gap: spacing.lg },
+  actions: { width: '100%', maxWidth: 400 },
+  row: { flexDirection: 'row', gap: spacing.sm },
+  grow: { flex: 1, minWidth: 0 },
+  growWide: { flex: 2, minWidth: 0 },
+  label: { fontSize: fontSize.sm, fontWeight: '500', color: colors.ink, marginBottom: 6 },
   input: {
+    minHeight: touch.inputMinHeight,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderColor: colors.muted,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
     fontSize: fontSize.sm,
     color: colors.ink,
-    minHeight: 44,
+    fontVariant: ['tabular-nums'],
   },
-  row: { flexDirection: 'row' },
-  swatchRow: { flexDirection: 'row', gap: 8, marginTop: 2, marginBottom: 4 },
-  swatch: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
+  fieldHint: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22, marginTop: 6, fontVariant: ['tabular-nums'] },
+  unit: { fontSize: fontSize.sm, color: colors.ink },
+  swatchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  swatch: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: 'transparent' },
   swatchActive: { borderColor: colors.ink },
-  gpsBtn: { marginBottom: 12 },
-  coordPasteHint: {
-    fontSize: 11,
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
-  fieldHintText: {
-    fontSize: 10,
-    color: colors.muted,
-    marginTop: 4,
-  },
-  radiusRow: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    height: 44,
-  },
-  radiusInput: {
-    minHeight: 44,
-    borderTopRightRadius: 0,
-    borderBottomRightRadius: 0,
-  },
-  unitBox: {
-    backgroundColor: colors.surfaceSoft,
-    paddingHorizontal: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderTopRightRadius: radius.sm,
-    borderBottomRightRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderLeftWidth: 0,
-    height: 44,
-  },
-  unitText: { fontSize: fontSize.xs, fontWeight: '700', color: colors.muted },
-  shiftToggleRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 8,
-  },
-  shiftToggleBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    borderRadius: radius.md,
-    backgroundColor: colors.surfaceSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  shiftToggleBtnActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primary,
-  },
-  shiftToggleText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.muted,
-  },
-  shiftToggleTextActive: {
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
-  globalHoursBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.md,
-    padding: 10,
-    marginTop: 2,
-  },
-  globalHoursTitle: {
-    fontSize: fontSize.xs,
-    fontWeight: '700',
-    color: colors.primaryDark,
-  },
-  globalHoursSub: {
-    fontSize: 11,
-    color: colors.ink,
-    marginTop: 1,
-  },
-  customHoursCard: {
-    backgroundColor: colors.surfaceSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    padding: 10,
-    marginTop: 2,
-  },
-  customHoursHint: {
-    fontSize: 11,
-    color: colors.muted,
-    fontStyle: 'italic',
-    marginTop: 6,
-  },
-  cancelBtn: { marginTop: 8 },
-  guideBanner: {
-    flexDirection: 'row',
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    padding: 12,
-    marginBottom: 16,
-  },
-  guideTitle: {
-    fontSize: fontSize.xs,
-    fontWeight: '700',
-    color: colors.primaryDark,
-    marginBottom: 4,
-  },
-  guideText: {
-    fontSize: 11,
-    color: colors.ink,
-    lineHeight: 18,
-  },
-  globalHoursGrid: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  globalHoursCol: {
-    flex: 1,
-  },
-  globalHoursLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.ink,
-    marginBottom: 6,
-  },
-  globalHoursInput: {
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.ink,
-    backgroundColor: colors.surface,
-    textAlign: 'center',
-  },
+  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  choice: { flexGrow: 1, minHeight: touch.buttonMinHeight, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderStrong },
+  choiceOn: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  choiceText: { fontSize: fontSize.sm, color: colors.ink },
+  choiceTextOn: { fontWeight: '600', color: colors.primaryDark },
+  timeField: { flex: 1, minWidth: 0 },
 });

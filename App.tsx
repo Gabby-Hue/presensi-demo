@@ -2,34 +2,13 @@ import './src/utils/alertPolyfill';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Platform,
   StatusBar,
   StyleSheet,
   View,
   useWindowDimensions,
 } from 'react-native';
-
-// Reset border/outline hitam bawaan browser saat input teks aktif di Web
-if (Platform.OS === 'web' && typeof document !== 'undefined') {
-  const existing = document.getElementById('epresensi-global-input-style');
-  if (!existing) {
-    const style = document.createElement('style');
-    style.id = 'epresensi-global-input-style';
-    style.textContent = `
-      input, textarea, select {
-        outline: none !important;
-        outline-width: 0 !important;
-        box-shadow: none !important;
-      }
-      input:focus, textarea:focus, select:focus {
-        outline: none !important;
-        outline-width: 0 !important;
-        box-shadow: none !important;
-      }
-    `;
-    document.head.appendChild(style);
-  }
-}
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   AttendanceRecord,
@@ -77,9 +56,12 @@ function AppContent() {
     void initFeedback();
 
     const { data: authListener } = supabase.auth.onAuthStateChange(async (event, session) => {
+      // Login diselesaikan LoginScreen; kalau diproses di sini, pesan "akun terkunci di perangkat lain" hilang.
+      if (event === 'SIGNED_IN') return;
       if (session?.user) {
         const profile = await AttendanceService.getCurrentProfile(session.user.id);
-        setCurrentUser(profile);
+        // null = gagal dimuat (sinyal putus), jangan lempar ke layar login
+        setCurrentUser((cur) => profile ?? cur);
       } else if (event === 'SIGNED_OUT') {
         setCurrentUser(null);
       }
@@ -239,7 +221,7 @@ function AppContent() {
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#1C1917" />
+        <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   }
@@ -327,7 +309,10 @@ function AppContent() {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <AppContent />
+      {/* Android edge-to-edge tidak lagi mengecilkan layar saat keyboard muncul; padding ini berlaku untuk semua layar. */}
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <AppContent />
+      </KeyboardAvoidingView>
     </SafeAreaProvider>
   );
 }

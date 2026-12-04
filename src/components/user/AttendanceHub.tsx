@@ -3,18 +3,17 @@ import {
   Alert,
   Animated,
   AppState,
-  Dimensions,
   Image,
   Linking,
   Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
+import { Text, TextInput } from '../ui/Text';
 import {
   AttendanceRecord,
   AttendanceType,
@@ -35,6 +34,7 @@ import { MapView } from '../ui/MapView';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
+import { DayRail } from '../ui/DayRail';
 import { CameraModal } from './CameraModal';
 import { LeaveRequestForm } from './LeaveRequestForm';
 import { MonthAttendanceCalendar } from './MonthAttendanceCalendar';
@@ -45,16 +45,19 @@ import { StorageService } from '../../services/storageService';
 import { AttendanceService } from '../../services/attendanceService';
 import { resolveMediaUrl } from '../../lib/api';
 import { succeed, fail, select } from '../../services/feedbackService';
-import { isWeekendDateString, isAfterTimeOfDay, todayWIB, getInitials } from '../../utils/dates';
+import { isWeekendDateString, isAfterTimeOfDay } from '../../utils/dates';
 import { resolveWorkDay, isOvernight, isLateForShift, isClockOutOpenForShift, swapOverrides } from '../../utils/shifts';
 import { ShiftSwapPanel } from './ShiftSwapPanel';
 import { NotificationBell } from '../ui/NotificationBell';
 import { PushPrompt } from '../ui/PushPrompt';
 import { LeaderboardButton, LeaderboardModal, useLeaderboard } from './Leaderboard';
 import { addMinutes } from '../../utils/time';
+import { clockWIB, zoneName } from '../../utils/rail';
+import { shortDate } from '../../utils/period';
 import { DEFAULT_LEAVE_QUOTA, leaveDaysUsed, lateMinutes, scheduleFor } from '../../utils/payroll';
 import { getHolidayName } from '../../utils/holidays';
-import { printAttendanceSlip } from '../../services/exportService';
+import { duration } from '../../utils/monthDays';
+import { printAttendanceSlip } from '../../services/printService';
 import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, neoShadow, radius, spacing } from '../../theme';
 
@@ -124,16 +127,37 @@ const formatLogDate = (iso?: string | null): string => {
 
 const formatLogTime = (iso?: string | null): string => {
   const d = safeParseDate(iso);
-  if (!d) return '--:--';
-  try {
-    return d.toLocaleTimeString('id-ID', {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return '--:--';
-  }
+  return d ? clockWIB(d.toISOString()) : '--:--';
 };
+
+const dateRange = (item: AttendanceRecord): string => {
+  const start = (item.startDate || item.date).slice(0, 10);
+  const end = (item.endDate || item.date).slice(0, 10);
+  if (start === end) return shortDate(start);
+  const from = start.slice(0, 4) === end.slice(0, 4) ? shortDate(start).slice(0, -5) : shortDate(start);
+  return `${from} sampai ${shortDate(end)}`;
+};
+
+const plainReason = (reason: string): string => reason.replace(/\[(LEMBUR|SAKIT)\]\s*/g, '');
+
+type LeaveKind = 'izin' | 'sakit' | 'telat' | 'lembur';
+const leaveKind = (item: AttendanceRecord): LeaveKind =>
+  item.reason?.includes('[LEMBUR]')
+    ? 'lembur'
+    : item.reason?.includes('[TELAT')
+    ? 'telat'
+    : item.status === 'sakit' || item.reason?.includes('[SAKIT]')
+    ? 'sakit'
+    : 'izin';
+
+const ApprovalStatusText: React.FC<{ item: AttendanceRecord }> = ({ item }) =>
+  item.approvalStatus === 'approved' ? (
+    <Badge type="hadir" label="Disetujui" />
+  ) : item.approvalStatus === 'rejected' ? (
+    <Badge type="izin" label="Ditolak" />
+  ) : (
+    <Badge type="menunggu" label="Menunggu" />
+  );
 
 export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   user,
@@ -194,6 +218,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   const schedUser = useMemo(() => ({ ...user, shiftOverrides: swapOverrides(mySwaps, user.id) }), [user, mySwaps]);
   // Libur menurut jadwal karyawan: libur shift, atau akhir pekan/libur nasional bila tidak dijadwalkan
   const isOffDay = useCallback((d: string) => !scheduleFor(schedUser, d, companyShifts).workday, [schedUser, companyShifts]);
+  const reportSchedule = useCallback((d: string) => scheduleFor(schedUser, d, companyShifts, offices[0]), [schedUser, companyShifts, offices]);
   const [nearestOffice, setNearestOffice] = useState<OfficeSettings | null>(offices[0] || null);
   const [currentCoords, setCurrentCoords] = useState<{ latitude: number; longitude: number }>({
     latitude: offices[0]?.latitude ?? -7.23707,
@@ -211,8 +236,11 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     reason: string;
     documentUrl?: string;
   } | null>(null);
+  const [leaveFormRun, setLeaveFormRun] = useState(0); // naik setelah terkirim, supaya form di laptop kembali kosong
   const [cameraVisible, setCameraVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // Tanda bukti setelah absen tersimpan
+  const [receipt, setReceipt] = useState<{ session: 'masuk' | 'pulang'; date: string; photo: string } | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [locError, setLocError] = useState<string | null>(null);
   const [gpsStale, setGpsStale] = useState(false);
@@ -271,7 +299,6 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   const myRank = leaderRows?.find((r) => r.user.id === user.id)?.rank;
   const [showLogoutDialog, setShowLogoutDialog] = useState(false);
   const [leaveCategoryFilter, setLeaveCategoryFilter] = useState<'izin' | 'sakit' | 'lembur' | 'telat'>('izin');
-  const [showCategoryDropdown, setShowCategoryDropdown] = useState(false);
   const [selectedLog, setSelectedLog] = useState<AttendanceRecord | null>(null);
   const [calYear, setCalYear] = useState(() => new Date().getFullYear());
   const [calMonth, setCalMonth] = useState(() => new Date().getMonth());
@@ -325,7 +352,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     setRefreshing(true);
     const [ok] = await Promise.all([reload(), fetchLocation()]);
     setRefreshing(false);
-    if (!ok) Alert.alert('Gagal Memuat Ulang', 'Periksa koneksi internet lalu coba lagi.');
+    if (!ok) Alert.alert('Gagal memuat ulang', 'Periksa koneksi internet lalu coba lagi.');
   };
   const refreshControl = <RefreshControl refreshing={refreshing} onRefresh={handlePull} colors={[colors.primary]} tintColor={colors.primary} />;
 
@@ -390,10 +417,13 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
       : locError || gpsStale || currentDistance === null
       ? (locError || 'Izin akses lokasi belum aktif. Aktifkan GPS pada perangkat Anda lalu tekan tombol Perbarui.')
       : place === 'kantor' && nearestOffice && currentDistance > nearestOffice.radiusMeters
-        ? `Anda berada ${formatDistance(currentDistance)} dari ${nearestOffice.officeName} (batas radius: ${nearestOffice.radiusMeters} m). Silakan mendekat ke area kantor atau pilih opsi presensi Di Luar.`
+        ? `Anda berada ${formatDistance(currentDistance)} dari ${nearestOffice.officeName} (batas ${nearestOffice.radiusMeters} m). Mendekatlah ke kantor atau pilih Di luar kantor.`
         : null;
   const firstName = user.fullName.split(' ')[0];
-  const todayLabel = new Date().toLocaleDateString('id-ID', {
+  const { width } = useWindowDimensions();
+  const isWide = width >= 900;
+  const todayLabel = new Date(Date.now() + 7 * 3600e3).toLocaleDateString('id-ID', {
+    timeZone: 'UTC', // sudah digeser ke WIB
     weekday: 'long',
     day: 'numeric',
     month: 'long',
@@ -402,13 +432,12 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
 
   // Waktu real-time & salam
   const curHour = currentTime.getHours();
-  const curMin = currentTime.getMinutes();
 
   const getGreeting = (h: number) => {
-    if (h >= 4 && h < 11) return 'Selamat Pagi';
-    if (h >= 11 && h < 15) return 'Selamat Siang';
-    if (h >= 15 && h < 18) return 'Selamat Sore';
-    return 'Selamat Malam';
+    if (h >= 4 && h < 11) return 'Selamat pagi';
+    if (h >= 11 && h < 15) return 'Selamat siang';
+    if (h >= 15 && h < 18) return 'Selamat sore';
+    return 'Selamat malam';
   };
   const greeting = getGreeting(curHour);
 
@@ -525,13 +554,11 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     const diffMs = Math.max(0, target.getTime() - currentTime.getTime());
     const h = Math.floor(diffMs / (1000 * 60 * 60));
     const m = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-    if (h > 0) return `${h} jam ${m} mnt lagi`;
-    return `${m} mnt lagi`;
+    if (h > 0) return `${h} jam ${m} menit lagi`;
+    return `${m} menit lagi`;
   };
   const clockOutCountdownText = getClockOutCountdown();
 
-  // Inisial foto profil bersih (kebal simbol kurung e.g. "Neil (Karyawan)" -> "NE")
-  const initials = getInitials(user.fullName);
 
   // Rekap Presensi Bulan Ini (ala Stitch Enterprise: Hadir Tepat, Terlambat, Izin/Cuti)
   const currentMonthStart = getMonthStart();
@@ -633,15 +660,14 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
         succeed();
         const hasMasuk = !!todayMasuk;
         openAppDialog({
-          title: 'Izin Berhasil Disesuaikan',
+          title: 'Izin dibatalkan',
           message: hasMasuk
-            ? `Izin setengah hari telah dibatalkan. Anda tercatat bekerja penuh hari ini, jam kepulangan mengikuti jadwal normal kantor (${workEndStr} WIB).`
-            : 'Sisa hari izin telah dicabut. Anda sekarang dapat melanjutkan presensi masuk.',
+            ? `Anda tercatat bekerja penuh hari ini. Absen pulang dibuka pukul ${workEndStr} WIB.`
+            : 'Sisa hari izin dibatalkan. Sekarang Anda bisa absen masuk.',
           icon: 'check-circle',
           variant: 'primary',
-          confirmText: hasMasuk ? 'Mengerti' : 'Lanjut Presensi Masuk',
+          confirmText: hasMasuk ? 'Mengerti' : 'Lanjut absen masuk',
           onConfirm: () => {
-            closeAppDialog();
             if (!hasMasuk) {
               setCameraVisible(true);
             }
@@ -650,7 +676,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
       } else {
         fail();
         openAppDialog({
-          title: 'Gagal Mencabut Izin',
+          title: 'Izin gagal dibatalkan',
           message: res.message,
           icon: 'alert-triangle',
           variant: 'danger',
@@ -659,8 +685,8 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     } catch (err: any) {
       fail();
       openAppDialog({
-        title: 'Gagal Mencabut Izin',
-        message: err?.message || 'Terjadi kesalahan pada sistem.',
+        title: 'Izin gagal dibatalkan',
+        message: err?.message || 'Periksa koneksi internet lalu coba lagi.',
         icon: 'alert-triangle',
         variant: 'danger',
       });
@@ -676,13 +702,13 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     // 1. Jika ada izin seharian aktif (misal izin 4 hari, tapi masuk di hari ke-2/3): tawarkan cabut izin
     if (isFullLeaveActive && todayLeave) {
       openAppDialog({
-        title: 'Izin Sedang Berjalan',
-        message: `Anda tercatat memiliki izin aktif hingga ${todayLeave.endDate || todayLeave.date} (${todayLeave.approvalStatus === 'approved' ? 'sudah disetujui' : 'menunggu persetujuan'}). Apakah Anda sudah kembali bekerja dan ingin mencabut izin mulai hari ini?`,
+        title: 'Anda masih izin hari ini',
+        message: `Izin ini berlaku sampai ${shortDate(todayLeave.endDate || todayLeave.date)} dan ${todayLeave.approvalStatus === 'approved' ? 'sudah disetujui' : 'menunggu persetujuan'}. Kalau Anda sudah kembali bekerja, batalkan izin mulai hari ini lalu absen.`,
         icon: 'calendar',
         variant: 'primary',
         singleButton: false,
-        confirmText: 'Cabut Izin & Presensi',
-        cancelText: 'Tetap Izin',
+        confirmText: 'Batalkan izin dan absen',
+        cancelText: 'Tetap izin',
         onConfirm: () => handleCancelLeaveAndClockIn(todayLeave.id),
       });
       return;
@@ -691,8 +717,8 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     // 2. Anti duplikat: sudah masuk/pulang hari ini -> cegah
     if (targetMode === 'masuk' && todayMasuk) {
       openAppDialog({
-        title: 'Presensi Masuk Selesai',
-        message: `Presensi masuk Anda untuk hari ini sudah tersimpan pada jam ${formatLogTime(todayMasuk.clockInTime)} WIB.`,
+        title: 'Sudah absen masuk',
+        message: `Absen masuk hari ini tersimpan pukul ${formatLogTime(todayMasuk.clockInTime)} WIB.`,
         icon: 'check-circle',
         variant: 'primary',
         confirmText: 'Mengerti',
@@ -701,7 +727,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     }
     if (targetMode === 'masuk' && isTooEarlyCheckIn(new Date())) {
       openAppDialog({
-        title: 'Belum Waktunya Absen Masuk',
+        title: 'Belum waktunya absen masuk',
         message: 'Absen masuk dibuka pukul ' + checkInOpensAt + ' WIB (' + earlyMin + ' menit sebelum jam masuk ' + workStartStr + ' WIB).',
         icon: 'clock',
         variant: 'primary',
@@ -711,8 +737,8 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     }
     if (targetMode === 'pulang' && todayPulang) {
       openAppDialog({
-        title: 'Presensi Pulang Selesai',
-        message: `Presensi pulang Anda untuk hari ini sudah tersimpan pada jam ${formatLogTime(todayPulang.clockInTime)} WIB.`,
+        title: 'Sudah absen pulang',
+        message: `Absen pulang hari ini tersimpan pukul ${formatLogTime(todayPulang.clockInTime)} WIB.`,
         icon: 'check-circle',
         variant: 'primary',
         confirmText: 'Mengerti',
@@ -723,8 +749,8 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     // 2.B Sesi pulang memerlukan sesi masuk terlebih dahulu (kecuali izin setengah hari siang yang sudah disetujui)
     if (targetMode === 'pulang' && !todayMasuk && !isFullLeaveActive && !(isHalfDaySiang && isLeaveApproved)) {
       openAppDialog({
-        title: 'Belum Absen Masuk',
-        message: 'Silakan lakukan presensi Masuk terlebih dahulu sebelum melakukan presensi Pulang hari ini.',
+        title: 'Belum absen masuk',
+        message: 'Absen masuk dulu, baru bisa absen pulang.',
         icon: 'sunrise',
         variant: 'primary',
         confirmText: 'Mengerti',
@@ -738,8 +764,8 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
         ? `${String(halfDayOutH).padStart(2, '0')}:${String(halfDayOutM).padStart(2, '0')}`
         : workEndStr;
       openAppDialog({
-        title: 'Belum Waktunya Pulang',
-        message: `Presensi pulang dibuka ${clockOutCountdownText || `pukul ${targetTimeStr} WIB`}. Silakan tunggu hingga jam kepulangan${isHalfDaySiang && isLeaveApproved ? ' izin setengah hari' : ' kantor'}.`,
+        title: 'Belum waktunya pulang',
+        message: `Absen pulang dibuka ${clockOutCountdownText ? `${clockOutCountdownText}, ` : ''}pukul ${targetTimeStr} WIB.`,
         icon: 'clock',
         variant: 'primary',
         confirmText: 'Tutup',
@@ -751,27 +777,25 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     if (place === 'kantor') {
       if (locError || gpsStale || currentDistance === null) {
         openAppDialog({
-          title: locError?.startsWith('Izin') ? 'Izin Lokasi Belum Aktif' : 'Lokasi Belum Terbaca',
+          title: locError?.startsWith('Izin') ? 'Izin lokasi belum aktif' : 'Lokasi belum terbaca',
           message: locError?.startsWith('Izin')
-            ? 'Sistem memerlukan koordinat GPS untuk memvalidasi posisi Anda di kantor. Silakan aktifkan izin lokasi di browser/HP Anda lalu tekan Perbarui.'
+            ? 'Absen di kantor perlu tahu posisi Anda. Nyalakan izin lokasi di HP atau browser, lalu tekan Perbarui.'
             : 'Posisi Anda belum didapat. Pastikan GPS menyala dan sinyalnya tidak terhalang, lalu tekan Perbarui.',
           icon: 'map-pin',
           variant: 'danger',
-          confirmText: 'Perbarui GPS Sekarang',
+          confirmText: 'Perbarui lokasi',
           onConfirm: fetchLocation,
         });
         return;
       }
       if (!isWithinRadius) {
         openAppDialog({
-          title: 'Di Luar Radius Kantor',
-          message: `Sistem mendeteksi Anda berjarak ${currentDistance !== null ? formatDistance(currentDistance) : 'jauh'} dari kantor (batas radius ${nearestOffice?.radiusMeters ?? 150} meter).
-
-Apakah Anda sedang dinas luar atau tugas lapangan?`,
+          title: 'Anda terlalu jauh dari kantor',
+          message: `Jarak Anda ${formatDistance(currentDistance)} dari kantor, batasnya ${nearestOffice?.radiusMeters ?? 150} meter. Kalau sedang bertugas di luar, pilih Di luar kantor.`,
           icon: 'navigation',
           variant: 'primary',
           singleButton: false,
-          confirmText: 'Beralih ke Presensi Di Luar',
+          confirmText: 'Pilih Di luar kantor',
           cancelText: 'Batal',
           onConfirm: () => {
             select();
@@ -793,11 +817,11 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
       if (!reason.trim()) {
         setReasonTouched(true);
         openAppDialog({
-          title: 'Alasan Wajib Diisi',
-          message: 'Silakan isi alasan presensi di luar kantor (contoh: meeting klien / dinas luar / kerja lapangan) pada kolom yang tersedia.',
+          title: 'Alasan belum diisi',
+          message: 'Tulis alasan absen di luar kantor, misalnya rapat dengan klien.',
           icon: 'alert-circle',
-          variant: 'danger',
-          confirmText: 'Isi Alasan',
+          variant: 'primary',
+          confirmText: 'Isi alasan',
         });
         return;
       }
@@ -840,10 +864,10 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
       const isTelatRequest = data.reason.includes('[TELAT');
       succeed();
       openAppDialog({
-        title: isTelatRequest ? 'Izin Telat Terkirim' : 'Pengajuan Terkirim',
+        title: isTelatRequest ? 'Izin telat terkirim' : 'Pengajuan terkirim',
         message: isTelatRequest
-          ? 'Pemberitahuan terlambat berhasil dikirim dan menunggu persetujuan admin. Anda tetap dapat melakukan presensi masuk.'
-          : 'Pengajuan izin/sakit berhasil dikirim dan menunggu persetujuan admin.',
+          ? 'Menunggu persetujuan admin. Anda tetap bisa absen masuk.'
+          : 'Menunggu persetujuan admin.',
         icon: 'check-circle',
         variant: 'primary',
         confirmText: 'Selesai',
@@ -852,8 +876,8 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
     } catch (e: any) {
       fail();
       openAppDialog({
-        title: 'Gagal Mengajukan',
-        message: e?.message || 'Pengajuan gagal dikirim. Silakan coba lagi.',
+        title: 'Pengajuan gagal dikirim',
+        message: e?.message || 'Periksa koneksi internet lalu coba lagi.',
         icon: 'alert-triangle',
         variant: 'danger',
       });
@@ -922,27 +946,16 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
         scrollRef.current?.scrollTo({ y: 0, animated: true });
       }, 150);
 
-      const sesiLabel = mode === 'masuk' ? 'masuk' : 'pulang';
-      openAppDialog({
-        title: 'Presensi Berhasil Dicatat!',
-        message: pendingLeaveData
-          ? 'Pengajuan izin berhasil dikirim dan menunggu persetujuan admin.'
-          : `Presensi ${sesiLabel} Anda (${place === 'kantor' ? 'Di Kantor' : 'Di Luar Kantor'}) berhasil disimpan di sistem.`,
-        icon: 'check-circle',
-        variant: 'primary',
-        confirmText: 'Selesai',
-        onConfirm: () => {
-          closeAppDialog();
-          if (mode === 'masuk') {
-            setMode('pulang');
-          }
-        },
-      });
+      if (pendingLeaveData) {
+        openAppDialog({ title: 'Pengajuan terkirim', message: 'Menunggu persetujuan admin.', icon: 'check-circle', variant: 'primary', confirmText: 'Selesai' });
+      } else {
+        setReceipt({ session: mode, date: todayStr, photo: photoUri });
+      }
     } catch (e: any) {
       fail();
       openAppDialog({
-        title: 'Gagal Menyimpan',
-        message: e?.message || 'Upload foto atau simpan presensi gagal. Silakan coba lagi.',
+        title: 'Absen gagal disimpan',
+        message: e?.message || 'Periksa koneksi internet lalu coba lagi.',
         icon: 'x-circle',
         variant: 'danger',
       });
@@ -968,6 +981,14 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
         : !isClockOutUnlocked
           ? `Presensi Pulang Terkunci (${clockOutCountdownText || 'Buka 17:00'})`
           : 'Ambil Foto & Absen Pulang';
+
+  // Jam dan tempat diambil dari catatan yang tersimpan, bukan dari layar
+  const receiptLog = receipt ? userHistory.find((r) => r.date === receipt.date && r.sessionType === receipt.session) : undefined;
+  const receiptLate = receiptLog && receipt?.session === 'masuk' ? lateOf(receiptLog) : 0;
+  const closeReceipt = () => {
+    if (receipt?.session === 'masuk') setMode('pulang');
+    setReceipt(null);
+  };
 
   const renderLogRow = (item: AttendanceRecord) => {
     const isLemburReason = !!item.reason && item.reason.includes('[LEMBUR]');
@@ -995,77 +1016,30 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
       ? 'Masuk'
       : 'Pulang';
 
+    const isRequest = isLeave || isLemburReason || isTelatReason;
+    const place = item.type === 'daring' ? 'Di luar kantor' : item.officeName;
+    const photo = item.photoUrl ? resolveMediaUrl(item.photoUrl) || item.photoUrl : null;
+
     return (
       <TouchableOpacity
         key={item.id}
         activeOpacity={0.7}
         onPress={() => setSelectedLog(item)}
         style={styles.logRow}
+        accessibilityRole="button"
       >
-        {item.photoUrl ? (
-          <Image
-            source={{ uri: resolveMediaUrl(item.photoUrl) || item.photoUrl }}
-            style={styles.logThumb}
-          />
-        ) : (
-          <View style={styles.logFallback}>
-            <Feather
-              name={
-                isLemburReason
-                  ? 'zap'
-                  : isTelatReason
-                  ? 'clock'
-                  : isLeave
-                  ? (item.status === 'sakit' ? 'activity' : 'calendar')
-                  : 'camera'
-              }
-              size={20}
-              color={isLemburReason ? '#D97706' : isTelatReason ? '#B45309' : colors.faint}
-            />
-          </View>
-        )}
-        <View style={styles.logInfo}>
+        {photo ? <Image source={{ uri: photo }} style={styles.logThumb} /> : null}
+        <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.logTitle}>
-            {logTitleText}
-            {' • '}
-            {formatLogDate(item.clockInTime || item.createdAt || item.date)}
+            {logTitleText}{isLemburWeekend ? (isMasuk ? ' masuk' : ' pulang') : ''}
           </Text>
-          <Text style={styles.logSub}>
-            {isLeave || isLemburReason || isTelatReason
-              ? `Pengajuan: ${item.startDate || item.date} s.d. ${item.endDate || item.date}`
-              : `${formatLogTime(item.clockInTime)} WIB${item.distanceMeters ? ` • ${item.distanceMeters} m` : ''}`}
-            {item.officeName && !isLeave && !isLemburReason && !isTelatReason ? (
-              <>
-                {' • '}
-                {item.officeColor ? <Text style={{ color: item.officeColor }}>● </Text> : null}
-                {item.officeName}
-              </>
-            ) : ''}
+          <Text style={styles.logSub} numberOfLines={2}>
+            {isRequest
+              ? dateRange(item)
+              : [formatLogDate(item.clockInTime || item.createdAt || item.date), place].filter(Boolean).join(', ')}
           </Text>
         </View>
-        {isLemburReason ? (
-          item.approvalStatus === 'pending' ? (
-            <Badge type="menunggu" size="sm" label="Lembur (Menunggu)" />
-          ) : item.approvalStatus === 'rejected' ? (
-            <Badge type="ditolak" size="sm" label="Lembur (Ditolak)" />
-          ) : (
-            <Badge type="lembur" size="sm" />
-          )
-        ) : isTelatReason ? (
-          item.approvalStatus === 'pending' ? (
-            <Badge type="menunggu" size="sm" label="Telat (Menunggu)" />
-          ) : item.approvalStatus === 'rejected' ? (
-            <Badge type="ditolak" size="sm" label="Telat (Ditolak)" />
-          ) : (
-            <Badge type="telat" size="sm" />
-          )
-        ) : item.type === 'izin_sakit' && item.approvalStatus === 'pending' ? (
-          <Badge type="menunggu" size="sm" />
-        ) : item.type === 'izin_sakit' && item.approvalStatus === 'rejected' ? (
-          <Badge type="ditolak" size="sm" />
-        ) : (
-          <Badge type={item.type} size="sm" />
-        )}
+        {isRequest ? <ApprovalStatusText item={item} /> : <Text style={styles.logTime}>{formatLogTime(item.clockInTime)}</Text>}
       </TouchableOpacity>
     );
   };
@@ -1074,22 +1048,254 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
     setShowLogoutDialog(true);
   };
 
-  const renderEmptyLogs = () => (
-    <View style={styles.emptyBox}>
-      <Feather name="calendar" size={32} color={colors.faint} />
-      <Text style={styles.emptyText}>Tidak ada data</Text>
-    </View>
+  // Jam absen dihitung dalam WIB, di mana pun perangkatnya berada
+  const nowStr = clockWIB(currentTime.toISOString());
+  const locationUnknown = !!locError || gpsStale || currentDistance === null;
+  const locationText = locLoading
+    ? 'Mencari lokasi Anda...'
+    : locationUnknown
+    ? locError?.startsWith('Izin')
+      ? 'Izin lokasi belum aktif'
+      : 'Lokasi belum terbaca'
+    : isWithinRadius
+    ? `${formatDistance(currentDistance!)} dari ${nearestOffice?.officeName || 'kantor'}, bisa absen di kantor`
+    : `${formatDistance(currentDistance!)} dari ${nearestOffice?.officeName || 'kantor'}, di luar jarak absen`;
+
+  const statusText = todayMasuk && todayPulang
+    ? 'Presensi hari ini sudah lengkap.'
+    : todayPulang
+    ? 'Absen pulang sudah tercatat.'
+    : todayMasuk
+    ? clockOutCountdownText
+      ? `Sudah absen masuk. Absen pulang dibuka ${clockOutCountdownText}.`
+      : 'Sudah absen masuk. Absen pulang sudah dibuka.'
+    : isFullLeaveActive
+    ? `Anda sedang ${todayLeave?.status === 'sakit' ? 'sakit' : 'izin'} hari ini.`
+    : isLemburDay
+    ? `${getHolidayName(todayStr) || (isTodayWeekend ? 'Akhir pekan' : 'Libur shift')}. Absen hari ini dihitung lembur.`
+    : tooEarlyNow
+    ? `Absen masuk dibuka pukul ${checkInOpensAt}.`
+    : 'Anda belum absen masuk.';
+
+  const renderStampButton = (kind: 'masuk' | 'pulang') => {
+    const record = kind === 'masuk' ? todayMasuk : todayPulang;
+    const locked = !record && (kind === 'masuk' ? tooEarlyNow : !isClockOutUnlocked || (!todayMasuk && !isHalfDaySiang));
+    const ready = !record && !locked;
+    const ink = ready ? (kind === 'masuk' ? colors.surface : colors.ink) : record ? colors.ink : colors.muted;
+    const note = record
+      ? 'Tercatat'
+      : locked
+      ? kind === 'masuk'
+        ? `Dibuka ${checkInOpensAt}`
+        : isClockOutUnlocked
+        ? 'Setelah absen masuk'
+        : `Dibuka ${String(effectiveEndH).padStart(2, '0')}:${String(effectiveEndM).padStart(2, '0')}`
+      : '';
+    return (
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={() => handleTriggerAttendance(kind)}
+        style={[
+          styles.stamp,
+          ready && { backgroundColor: kind === 'masuk' ? colors.successInk : colors.pulang, borderColor: kind === 'masuk' ? colors.successInk : colors.pulang, minHeight: 72 },
+          locked && { backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceSoft },
+        ]}
+        accessibilityRole="button"
+        accessibilityLabel={`Absen ${kind}${note ? ', ' + note : ''}`}
+      >
+        <Feather
+          name={record ? 'check' : locked ? 'lock' : kind === 'masuk' ? 'log-in' : 'log-out'}
+          size={22}
+          color={record ? colors.successInk : ink}
+        />
+        <Text style={[styles.stampLabel, { color: ink }]}>Absen {kind}</Text>
+        <Text style={[styles.stampNote, { color: record ? colors.successInk : ink }, !!record && styles.stampTime]}>
+          {record ? formatLogTime(record.clockInTime) : note}
+        </Text>
+      </TouchableOpacity>
+    );
+  };
+
+  const actionBlock = (
+    <>
+      <PushPrompt userId={user.id} />
+
+      {/* 2. Absen */}
+      <Text style={styles.status} accessibilityRole="header">{statusText}</Text>
+      {lastSavedAt && (todayMasuk || todayPulang) ? (
+        <Text style={styles.statusSub}>Tersimpan di server pukul {formatLogTime(lastSavedAt)}.</Text>
+      ) : null}
+      {isLateCheckIn && !todayMasuk && !isFullLeaveActive && (
+        <Text style={[styles.statusSub, { color: colors.dangerInk }]} accessibilityRole="alert">
+          {todayTelatNotice
+            ? `Batas terlambat ${lateDeadStr} sudah lewat dan pemberitahuan Anda sudah terkirim. Segera absen masuk; akan tercatat terlambat.`
+            : `Batas terlambat ${lateDeadStr} sudah lewat. Anda tetap bisa absen masuk, tetapi akan tercatat terlambat.`}
+        </Text>
+      )}
+
+      {/* Izin / sakit yang berlaku hari ini */}
+      {todayLeave && (
+        <View style={styles.leaveNow}>
+          <View style={styles.leaveHead}>
+            <Text style={styles.logTitle}>{todayLeave.status === 'sakit' ? 'Sakit' : 'Izin'}, {dateRange(todayLeave)}</Text>
+            <ApprovalStatusText item={todayLeave} />
+          </View>
+          {todayLeave.reason ? <Text style={styles.logSub}>{plainReason(todayLeave.reason)}</Text> : null}
+          {todayLeave.reviewNote ? <Text style={styles.logSub}>Catatan admin: {todayLeave.reviewNote}</Text> : null}
+          {todayLeave.approvalStatus !== 'rejected' && !todayPulang && (
+            <Button
+              variant="outline"
+              title={isHalfDaySiang ? 'Batalkan izin siang' : 'Batalkan izin hari ini'}
+              style={{ marginTop: spacing.sm }}
+              onPress={() => {
+                const isSiang = isHalfDaySiang;
+                openAppDialog({
+                  title: isSiang ? 'Batalkan izin setengah hari?' : 'Batalkan izin hari ini?',
+                  message: isSiang
+                    ? `Anda akan bekerja penuh sampai jam pulang biasa (${workEndStr}).`
+                    : 'Izin dibatalkan mulai hari ini karena Anda sudah kembali bekerja. Setelah itu Anda bisa langsung absen masuk.',
+                  icon: 'calendar',
+                  variant: 'primary',
+                  singleButton: false,
+                  confirmText: 'Batalkan izin',
+                  cancelText: 'Kembali',
+                  onConfirm: () => handleCancelLeaveAndClockIn(todayLeave.id),
+                });
+              }}
+            />
+          )}
+        </View>
+      )}
+
+      <Text style={styles.fieldLabel}>Anda absen dari mana?</Text>
+      <View style={styles.placeRow} accessibilityRole="radiogroup">
+        {([['kantor', 'Di kantor', 'home'], ['luar', 'Di luar kantor', 'navigation']] as const).map(([key, label, icon]) => {
+          const on = place === key;
+          return (
+            <TouchableOpacity
+              key={key}
+              activeOpacity={0.85}
+              onPress={() => {
+                select();
+                setPlace(key);
+              }}
+              style={[styles.place, on && styles.placeOn]}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: on }}
+            >
+              <Feather name={icon} size={18} color={on ? colors.primaryDark : colors.muted} />
+              <Text style={[styles.placeText, on && styles.placeTextOn]}>{label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {place === 'luar' && (
+        <View style={{ marginBottom: spacing.md }}>
+          <Text style={styles.fieldLabel}>Alasan di luar kantor (wajib)</Text>
+          <TextInput
+            ref={reasonInputRef}
+            style={[styles.reasonInput, reasonTouched && !reason.trim() && { borderColor: colors.danger }]}
+            placeholder="Contoh: rapat di tempat klien"
+            placeholderTextColor={colors.muted}
+            accessibilityLabel="Alasan di luar kantor"
+            value={reason}
+            onChangeText={(text) => {
+              setReason(text);
+              if (text.trim() && reasonTouched) setReasonTouched(false);
+            }}
+          />
+          {reasonTouched && !reason.trim() && <Text style={styles.fieldError}>Isi alasannya dulu, lalu tekan absen lagi.</Text>}
+        </View>
+      )}
+
+      <View style={styles.stamps}>
+        {renderStampButton('masuk')}
+        {renderStampButton('pulang')}
+      </View>
+
+      {!todayMasuk && !isLemburDay && (
+        <TouchableOpacity
+          activeOpacity={0.7}
+          onPress={() => {
+            select();
+            setLeaveCategoryFilter('telat');
+            setLeaveViewMode('create');
+            setActiveTab('izin');
+          }}
+          style={styles.link}
+          accessibilityRole="button"
+        >
+          <Text style={styles.linkText}>Akan terlambat? Beri tahu admin</Text>
+          <Feather name="chevron-right" size={18} color={colors.primaryDark} />
+        </TouchableOpacity>
+      )}
+    </>
   );
+
+  const locationBlock = (
+    <>
+      {/* 3. Lokasi */}
+      <View style={styles.sectionHead}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.sectionTitle} accessibilityRole="header">Lokasi Anda</Text>
+          <Text style={[styles.logSub, !locLoading && { color: !locationUnknown && isWithinRadius ? colors.successInk : colors.warningInk }]}>
+            {locationText}
+          </Text>
+        </View>
+        <TouchableOpacity onPress={fetchLocation} style={styles.sectionAction} accessibilityRole="button" accessibilityLabel="Perbarui lokasi">
+          <Text style={styles.linkText}>Perbarui</Text>
+        </TouchableOpacity>
+      </View>
+      <View style={styles.map}>
+        <MapView
+          userLat={currentCoords.latitude}
+          userLng={currentCoords.longitude}
+          officeLat={nearestOffice?.latitude ?? -7.23707}
+          officeLng={nearestOffice?.longitude ?? 112.6346}
+          radiusMeters={nearestOffice?.radiusMeters ?? 150}
+          offices={offices}
+          activeOfficeId={nearestOffice?.id}
+          mainColor={nearestOffice?.color ?? colors.primary}
+          height={isWide ? 340 : 190}
+        />
+      </View>
+    </>
+  );
+
+  const weekBlock = (
+    <>
+      <View style={styles.sectionHead}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.sectionTitle} accessibilityRole="header">Minggu ini</Text>
+          <Text style={styles.logSub}>Bulan ini {onTimeCount} kali hadir, {leaveCount} kali izin</Text>
+        </View>
+        <TouchableOpacity
+          onPress={() => {
+            select();
+            setActiveTab('kalender');
+          }}
+          style={styles.sectionAction}
+          accessibilityRole="button"
+        >
+          <Text style={styles.linkText}>Lihat kalender</Text>
+        </TouchableOpacity>
+      </View>
+      {weekLogs.length === 0 ? <Text style={styles.empty}>Belum ada presensi minggu ini.</Text> : weekLogs.map(renderLogRow)}
+    </>
+  );
+
+  // Kolom jam = lebar isi dikurangi panel absen (460) dan jarak (56); lima angka butuh sekitar 2,9 kali ukuran huruf
+  const clockSize = Math.min(168, Math.floor((Math.min(width - 64, 1116) - 516) / 2.9));
 
   const renderPresensiTab = () => (
     <View style={{ flex: 1 }}>
       {/* Toast "belum absen" */}
       {toastVisible && (
-        <Animated.View style={[styles.toast, neoShadow.md, { transform: [{ translateY: toastSlide }] }]}>
-          <Feather name="alert-circle" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-          <Text style={styles.toastText}>Anda belum melakukan presensi hari ini.</Text>
-          <TouchableOpacity onPress={dismissToast} hitSlop={12} style={styles.toastClose}>
-            <Feather name="x" size={18} color="#FFFFFF" />
+        <Animated.View style={[styles.toast, neoShadow.lg, { transform: [{ translateY: toastSlide }] }]}>
+          <Text style={styles.toastText}>Anda belum absen hari ini.</Text>
+          <TouchableOpacity onPress={dismissToast} hitSlop={12} accessibilityRole="button" accessibilityLabel="Tutup pengingat">
+            <Feather name="x" size={20} color={colors.ink} />
           </TouchableOpacity>
         </Animated.View>
       )}
@@ -1098,471 +1304,48 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
         ref={scrollRef}
         refreshControl={refreshControl}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scroll}
         keyboardShouldPersistTaps="handled"
       >
-        {/* 1. Header Profil Ramah */}
-        <View style={[styles.welcomeCard, neoShadow.sm]}>
-          <View style={styles.welcomeTopRow}>
-            <Image
-              source={require('../../../assets/logo-cakra.png')}
-              style={styles.welcomeLogo}
-              resizeMode="contain"
-            />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.welcomeAppSubtitle}>PresensiPro</Text>
-              <Text style={styles.welcomeGreeting} numberOfLines={1}>
-                Selamat datang, {firstName}
-              </Text>
-            </View>
-            <LeaderboardButton rank={myRank} onPress={() => setShowLeaderboard(true)} />
-            <NotificationBell userId={user.id} />
-            <View style={styles.dateBadgeMini}>
-              <Text style={styles.dateBadgeMiniText}>
-                {String(curHour).padStart(2, '0')}:{String(curMin).padStart(2, '0')} WIB
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.welcomeDivider} />
-
-          <View style={styles.welcomeBottomRow}>
-            <View style={styles.welcomeShiftWrap}>
-              <Feather name="clock" size={12} color={colors.primaryDark} style={{ marginRight: 4 }} />
-              <Text style={styles.welcomeShiftText}>
-                {isLemburDay
-                  ? `${getHolidayName(todayStr) || (isTodayWeekend ? 'Akhir Pekan' : 'Libur Shift')} (Lembur)`
-                  : `${myShift ? myShift.name + ' · ' : ''}${workStartStr} - ${workEndStr} WIB`}
-              </Text>
-            </View>
-            <TouchableOpacity
-              activeOpacity={0.7}
-              onPress={() => {
-                select();
-                setActiveTab('kalender');
-              }}
-              style={styles.welcomeRecapLink}
-            >
-              <Text style={styles.welcomeRecapText}>
-                {onTimeCount} Hadir • {leaveCount} Izin
-              </Text>
-              <Feather name="chevron-right" size={13} color={colors.primary} />
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        <PushPrompt userId={user.id} />
-
-        {/* Banner Status Presensi Hari Ini (Jika sudah pernah absen) */}
-        {(todayMasuk || todayPulang) && (
-          <View style={[styles.todaySuccessBanner, neoShadow.sm]}>
-            <Feather name="check-circle" size={18} color={colors.successInk} style={{ marginRight: 8 }} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.todaySuccessTitle}>
-                {todayMasuk && todayPulang
-                  ? `Presensi hari ini lengkap: Masuk (${formatLogTime(todayMasuk.clockInTime)}) • Pulang (${formatLogTime(todayPulang.clockInTime)}) WIB`
-                  : todayMasuk
-                  ? `Presensi masuk sudah tercatat jam ${formatLogTime(todayMasuk.clockInTime)} WIB`
-                  : `Presensi pulang sudah tercatat jam ${formatLogTime(todayPulang!.clockInTime)} WIB`}
-              </Text>
-              {lastSavedAt && (
-                <Text style={styles.todaySuccessSub}>
-                  Tersimpan di server: {formatLogTime(lastSavedAt)} WIB
-                </Text>
-              )}
-            </View>
-          </View>
-        )}
-
-        {/* Banner Status Izin / Sakit Hari Ini */}
-        {todayLeave && (
-          <View style={[styles.todayLeaveBanner, neoShadow.sm]}>
-            <View style={styles.todayLeaveTopRow}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-                <View style={[
-                  styles.leaveCategoryIconWrap,
-                  { backgroundColor: todayLeave.status === 'sakit' ? colors.izinSoft : colors.primarySoft }
-                ]}>
-                  <Feather
-                    name={todayLeave.status === 'sakit' ? 'activity' : 'calendar'}
-                    size={15}
-                    color={todayLeave.status === 'sakit' ? colors.izin : colors.primary}
-                  />
-                </View>
-                <View>
-                  <Text style={styles.todayLeaveTitle}>
-                    Status Hari Ini: Pengajuan {todayLeave.status === 'sakit' ? 'Sakit' : 'Izin'}
-                  </Text>
-                  <Text style={styles.todayLeaveSub}>
-                    Periode: {todayLeave.startDate || todayLeave.date} s.d. {todayLeave.endDate || todayLeave.date}
-                  </Text>
-                </View>
+        {/* Laptop: jam di kiri, absen di kanan. HP: jam di atas, absen di bawahnya. */}
+        <View style={[styles.hero, isWide && styles.heroWide]}>
+          <View style={[styles.heroInner, isWide && styles.heroSplit]}>
+            <View style={isWide && styles.heroClock}>
+              <View style={styles.heroTop}>
+                <Text style={[styles.hello, isWide && { fontSize: fontSize.xl }]} numberOfLines={1}>{greeting}, {firstName}</Text>
+                {!isWide && (
+                  <>
+                    <LeaderboardButton rank={myRank} onPress={() => setShowLeaderboard(true)} color={colors.surface} />
+                    <NotificationBell userId={user.id} color={colors.surface} />
+                  </>
+                )}
               </View>
-              <View style={[
-                styles.leaveApprovalBadge,
-                todayLeave.approvalStatus === 'approved' && { backgroundColor: colors.successSoft },
-                todayLeave.approvalStatus === 'rejected' && { backgroundColor: colors.dangerSoft },
-                todayLeave.approvalStatus === 'pending' && { backgroundColor: colors.pulangSoft },
-              ]}>
-                <Feather
-                  name={
-                    todayLeave.approvalStatus === 'approved'
-                      ? 'check-circle'
-                      : todayLeave.approvalStatus === 'rejected'
-                      ? 'x-circle'
-                      : 'clock'
-                  }
-                  size={12}
-                  color={
-                    todayLeave.approvalStatus === 'approved'
-                      ? colors.successInk
-                      : todayLeave.approvalStatus === 'rejected'
-                      ? colors.danger
-                      : colors.pulang
-                  }
-                  style={{ marginRight: 4 }}
-                />
-                <Text style={[
-                  styles.leaveApprovalBadgeText,
-                  todayLeave.approvalStatus === 'approved' && { color: colors.successInk },
-                  todayLeave.approvalStatus === 'rejected' && { color: colors.danger },
-                  todayLeave.approvalStatus === 'pending' && { color: colors.pulang },
-                ]}>
-                  {todayLeave.approvalStatus === 'approved'
-                    ? 'Disetujui'
-                    : todayLeave.approvalStatus === 'rejected'
-                    ? 'Ditolak'
-                    : 'Menunggu Persetujuan'}
+              <View>
+                <Text style={[styles.clock, isWide && { fontSize: clockSize, lineHeight: clockSize + 8, marginLeft: -clockSize / 20 }]}>{nowStr}</Text>
+                <Text style={[styles.heroDate, isWide && { fontSize: fontSize.lg }]}>
+                  {todayLabel}{zoneName() === 'WIB' ? '' : ', jam WIB'}{myShift ? `, shift ${myShift.name}` : ''}
                 </Text>
               </View>
-            </View>
-
-            {todayLeave.reason ? (
-              <Text style={styles.todayLeaveReasonText}>Alasan: "{todayLeave.reason}"</Text>
-            ) : null}
-
-            {todayLeave.reviewNote ? (
-              <View style={styles.todayLeaveNoteBox}>
-                <Text style={styles.todayLeaveNoteText}>
-                  Catatan Admin: {todayLeave.reviewNote}
-                </Text>
-              </View>
-            ) : null}
-
-            {todayLeave.approvalStatus !== 'rejected' && !todayPulang && (
-              <TouchableOpacity
-                activeOpacity={0.8}
-                onPress={() => {
-                  select();
-                  const isSiang = isHalfDaySiang;
-                  const promptMsg = isSiang
-                    ? `Apakah Anda ingin membatalkan izin setengah hari ini dan bekerja penuh sampai jam kerja normal kantor (${workEndStr} WIB)?`
-                    : `Apakah Anda ingin mencabut izin untuk hari ini (${todayStr}) karena sudah kembali masuk kerja? Anda akan dapat langsung melakukan presensi masuk.`;
-                  openAppDialog({
-                    title: isSiang ? 'Batal Izin Setengah Hari?' : 'Cabut Izin Hari Ini?',
-                    message: promptMsg,
-                    icon: 'calendar',
-                    variant: 'primary',
-                    singleButton: false,
-                    confirmText: isSiang ? 'Ya, Kerja Penuh' : 'Ya, Cabut Izin',
-                    cancelText: 'Batal',
-                    onConfirm: () => handleCancelLeaveAndClockIn(todayLeave.id),
-                  });
-                }}
-                style={styles.cancelLeaveBannerBtn}
-              >
-                <Feather name="user-check" size={14} color={colors.primaryDark} style={{ marginRight: 6 }} />
-                <Text style={styles.cancelLeaveBannerBtnText}>
-                  {isHalfDaySiang ? 'Batalkan Izin Siang (Kerja Penuh)' : 'Cabut Izin Hari Ini (Masuk Kerja)'}
-                </Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
-
-        {/* 2. SECTION: Lokasimu Saat Ini */}
-        <View style={styles.sectionHeaderWrap}>
-          <Text style={styles.sectionTitleMain}>Lokasimu Saat Ini</Text>
-          <Text style={styles.sectionSubtitleMain}>Pastikan lokasi perangkat sudah sesuai.</Text>
-        </View>
-
-        <View style={[styles.modernMapCard, neoShadow.sm]}>
-          <MapView
-            userLat={currentCoords.latitude}
-            userLng={currentCoords.longitude}
-            officeLat={nearestOffice?.latitude ?? -7.23707}
-            officeLng={nearestOffice?.longitude ?? 112.6346}
-            radiusMeters={nearestOffice?.radiusMeters ?? 150}
-            offices={offices}
-            activeOfficeId={nearestOffice?.id}
-            mainColor={nearestOffice?.color ?? colors.primary}
-            height={165}
-          />
-
-          {/* Bottom-Left Overlay Floating Pill (Lokasi Terdeteksi) */}
-          <View style={[styles.mapFloatingPill, neoShadow.sm]}>
-            <View
-              style={[
-                styles.mapPillDot,
-                {
-                  backgroundColor:
-                    locError || gpsStale || currentDistance === null
-                      ? colors.warning
-                      : isWithinRadius
-                      ? '#16A34A'
-                      : colors.warning,
-                },
-              ]}
-            />
-            <Text style={styles.mapFloatingPillText} numberOfLines={1}>
-              {locLoading
-                ? 'Mendeteksi GPS...'
-                : locError || gpsStale || currentDistance === null
-                ? locError?.startsWith('Izin')
-                  ? 'Izin GPS belum aktif'
-                  : 'Lokasi belum terbaca'
-                : isWithinRadius
-                ? `Lokasi terdeteksi • ${currentDistance !== null ? formatDistance(currentDistance) : ''}`
-                : `Di luar radius (${currentDistance !== null ? formatDistance(currentDistance) : ''})`}
-            </Text>
-          </View>
-
-          {/* Bottom-Right Floating Target Button (FAB Refresh) */}
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={fetchLocation}
-            style={[styles.mapFloatingFab, neoShadow.sm]}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Perbarui GPS"
-          >
-            <Feather name="crosshair" size={18} color={colors.primaryDark} />
-          </TouchableOpacity>
-        </View>
-
-        {/* Pilihan Lokasi Kehadiran: Di Kantor vs Di Luar */}
-        <View style={styles.placeSelectorContainer}>
-          <View style={styles.placePillSwitchBar}>
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => {
-                select();
-                setPlace('kantor');
-              }}
-              style={[styles.placePillOption, place === 'kantor' && styles.placePillOptionActiveKantor]}
-            >
-              <Feather
-                name="briefcase"
-                size={15}
-                color={place === 'kantor' ? '#FFFFFF' : '#0066FF'}
-                style={{ marginRight: 6 }}
-              />
-              <Text style={[styles.placePillOptionText, place === 'kantor' && styles.placePillOptionTextActive]}>
-                Di Kantor
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => {
-                select();
-                setPlace('luar');
-              }}
-              style={[styles.placePillOption, place === 'luar' && styles.placePillOptionActiveLuar]}
-            >
-              <Feather
-                name="navigation"
-                size={15}
-                color={place === 'luar' ? '#FFFFFF' : '#FF6B00'}
-                style={{ marginRight: 6 }}
-              />
-              <Text style={[styles.placePillOptionText, place === 'luar' && styles.placePillOptionTextActive]}>
-                Di Luar
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {place === 'luar' && (
-            <View style={styles.reasonCardInlineModern}>
-              <Text style={[styles.reasonLabel, reasonTouched && !reason.trim() && { color: colors.danger }]}>
-                Alasan Presensi di Luar Kantor (Wajib)
-              </Text>
-              <TextInput
-                ref={reasonInputRef}
-                style={[
-                  styles.reasonInput,
-                  reasonTouched && !reason.trim() && styles.reasonInputError,
-                ]}
-                placeholder="Contoh: Dinas meeting klien / kunjungan proyek lapangan"
-                placeholderTextColor={colors.faint}
-                value={reason}
-                onChangeText={(text) => {
-                  setReason(text);
-                  if (text.trim() && reasonTouched) setReasonTouched(false);
-                }}
-              />
-              {reasonTouched && !reason.trim() && (
-                <Text style={styles.fieldError}>Isi alasan sebelum melakukan presensi.</Text>
-              )}
-            </View>
-          )}
-        </View>
-
-        {/* Banner peringatan: sudah lewat batas terlambat kantor tapi belum absen masuk */}
-        {isLateCheckIn && !todayMasuk && !isFullLeaveActive && (
-          <View style={styles.lateAlert} accessibilityRole="alert">
-            <Feather name="alert-triangle" size={18} color={colors.danger} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.lateAlertTitle}>Anda melewati batas terlambat ({lateDeadStr} WIB)</Text>
-              <Text style={styles.lateAlertSub}>
-                {todayTelatNotice
-                  ? 'Pemberitahuan terlambat Anda sudah terkirim. Segera lakukan absen masuk, presensi akan tercatat Terlambat.'
-                  : 'Absen masuk tetap bisa dilakukan, tetapi akan tercatat Terlambat.'}
-              </Text>
-            </View>
-          </View>
-        )}
-
-        {/* 3. SECTION: Pilih Kehadiran */}
-        <View style={styles.sectionHeaderWrap}>
-          <Text style={styles.sectionTitleMain}>Pilih Kehadiran</Text>
-          <Text style={styles.sectionSubtitleMain}>Silakan pilih Masuk atau Pulang.</Text>
-        </View>
-
-        <View style={styles.colourCardsDuoRow}>
-          {/* KARTU HIJAU SOLID: MASUK */}
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => handleTriggerAttendance('masuk')}
-            style={[
-              styles.colourCard,
-              styles.masukCardBg,
-              todayMasuk && styles.masukCardDoneBg,
-              neoShadow.sm,
-            ]}
-          >
-            <View style={styles.colourCardTopRow}>
-              <View style={styles.colourIconBox}>
-                <Feather
-                  name={todayMasuk ? 'check-circle' : 'sun'}
-                  size={20}
-                  color="#FFFFFF"
+              <View style={{ marginTop: spacing.lg }}>
+                <DayRail
+                  onPrimary
+                  start={workStartStr}
+                  end={workEndStr}
+                  now={nowStr}
+                  clockIn={todayMasuk ? formatLogTime(todayMasuk.clockInTime) : undefined}
+                  clockOut={todayPulang ? formatLogTime(todayPulang.clockInTime) : undefined}
                 />
               </View>
-              {todayMasuk ? (
-                <View style={styles.donePillTag}>
-                  <Text style={styles.donePillTagText}>Terekan</Text>
-                </View>
-              ) : tooEarlyNow ? (
-                <View style={styles.lockPillTag}>
-                  <Text style={styles.lockPillTagText}>Kunci</Text>
-                </View>
-              ) : null}
             </View>
-
-            <View style={styles.colourCardContent}>
-              <Text style={styles.colourCardActionText}>Masuk</Text>
-              <Text style={styles.colourCardSubText} numberOfLines={1}>
-                {todayMasuk
-                  ? `✓ Jam ${formatLogTime(todayMasuk.clockInTime)} WIB`
-                  : isLemburDay
-                  ? 'Presensi Lembur'
-                  : tooEarlyNow
-                  ? 'Buka ' + checkInOpensAt + ' WIB'
-                  : 'Presensi Pagi'}
-              </Text>
-            </View>
-          </TouchableOpacity>
-
-          {/* KARTU ORANYE SOLID: PULANG */}
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => handleTriggerAttendance('pulang')}
-            style={[
-              styles.colourCard,
-              styles.pulangCardBg,
-              todayPulang && styles.pulangCardDoneBg,
-              !isClockOutUnlocked && !todayPulang && styles.pulangCardLockedBg,
-              neoShadow.sm,
-            ]}
-          >
-            <View style={styles.colourCardTopRow}>
-              <View style={styles.colourIconBox}>
-                <Feather
-                  name={todayPulang ? 'check-circle' : !isClockOutUnlocked && !todayPulang ? 'lock' : 'sunset'}
-                  size={20}
-                  color="#FFFFFF"
-                />
-              </View>
-              {todayPulang ? (
-                <View style={styles.donePillTag}>
-                  <Text style={styles.donePillTagText}>Terekan</Text>
-                </View>
-              ) : !isClockOutUnlocked ? (
-                <View style={styles.lockPillTag}>
-                  <Text style={styles.lockPillTagText}>Kunci</Text>
-                </View>
-              ) : null}
-            </View>
-
-            <View style={styles.colourCardContent}>
-              <Text style={styles.colourCardActionText}>Pulang</Text>
-              <Text style={styles.colourCardSubText} numberOfLines={1}>
-                {todayPulang
-                  ? `✓ Jam ${formatLogTime(todayPulang.clockInTime)} WIB`
-                  : !isClockOutUnlocked
-                  ? (clockOutCountdownText ? `Buka dlm ${clockOutCountdownText}` : `Buka ${workEndStr} WIB`)
-                  : 'Presensi Sore'}
-              </Text>
-            </View>
-          </TouchableOpacity>
-        </View>
-
-        {!todayMasuk && !isLemburDay && (
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => {
-              select();
-              setLeaveCategoryFilter('telat');
-              setLeaveViewMode('create');
-              setActiveTab('izin');
-            }}
-            style={[styles.lateQuickBtn, neoShadow.sm]}
-          >
-            <View style={styles.lateQuickIcon}>
-              <Feather name="clock" size={16} color="#B45309" />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.lateQuickTitle}>Terlambat datang?</Text>
-              <Text style={styles.lateQuickSub}>
-                Beri tahu admin (macet, tambal ban, keperluan mendadak)
-              </Text>
-            </View>
-            <Feather name="chevron-right" size={18} color="#B45309" />
-          </TouchableOpacity>
-        )}
-
-        {/* 4. SECTION: Kehadiran Minggu Ini */}
-        <View style={styles.historySectionRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.sectionTitleMain}>Kehadiran Minggu Ini</Text>
-            <Text style={styles.sectionSubtitleMain}>{weekLogs.length} riwayat presensi</Text>
+            {isWide && <View style={styles.actionPanel}>{actionBlock}</View>}
           </View>
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={() => {
-              select();
-              setActiveTab('kalender');
-            }}
-            style={styles.showAllLinkBtn}
-          >
-            <Text style={styles.showAllLinkBtnText}>Tampilkan Semua</Text>
-            <Feather name="chevron-right" size={13} color={colors.primary} />
-          </TouchableOpacity>
         </View>
 
-        <View style={[styles.modernLedgerCard, neoShadow.sm]}>
-          {weekLogs.length === 0 ? renderEmptyLogs() : weekLogs.map(renderLogRow)}
+        <View style={[styles.home, isWide && styles.homeWide]}>
+          <View style={isWide && styles.homeMain}>
+            {!isWide && actionBlock}
+            {locationBlock}
+          </View>
+          <View style={isWide && styles.homeSide}>{weekBlock}</View>
         </View>
       </ScrollView>
     </View>
@@ -1572,15 +1355,12 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
     <ScrollView
       refreshControl={refreshControl}
       showsVerticalScrollIndicator={false}
-      contentContainerStyle={styles.scroll}
+      contentContainerStyle={[styles.page, isWide && styles.pageWide]}
     >
-      <View style={styles.tabHeaderRow}>
-        <View style={{ flex: 1, marginRight: 8 }}>
-          <Text style={styles.greeting}>Kalender Absensi</Text>
-          <Text style={styles.date}>Pantau rekap kehadiran dan status bulanan Anda</Text>
-        </View>
+      <View style={styles.pageHead}>
+        <Text style={styles.pageTitle} accessibilityRole="header">Kalender</Text>
         <TouchableOpacity
-          activeOpacity={0.8}
+          activeOpacity={0.7}
           onPress={() => {
             select();
             printAttendanceSlip({
@@ -1588,24 +1368,24 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
               year: calYear,
               month: calMonth,
               records: userHistory,
-              isOff: isOffDay,
+              schedule: reportSchedule,
             });
           }}
-          style={styles.printSlipBtn}
+          style={styles.sectionAction}
           accessibilityRole="button"
-          accessibilityLabel="Cetak Slip Presensi"
         >
-          <Feather name="printer" size={15} color={colors.primaryDark} style={{ marginRight: 6 }} />
-          <Text style={styles.printSlipText}>Cetak Slip (PDF)</Text>
+          <Text style={styles.linkText}>Cetak bulan ini</Text>
         </TouchableOpacity>
       </View>
 
-      <Card style={styles.logCard}>
+      <Card style={isWide ? styles.calWide : undefined}>
+        <View style={isWide && { flex: 3, minWidth: 0 }}>
         <MonthAttendanceCalendar
           attendances={userHistory}
           year={calYear}
           month={calMonth}
           userCreatedAt={user.createdAt}
+          schedule={reportSchedule}
           isOff={isOffDay}
           onMonthChange={(y, m) => {
             setCalYear(y);
@@ -1615,9 +1395,15 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
           selectedDay={calDay}
           onSelectDay={(d) => setCalDay((prev) => (prev === d ? null : d))}
         />
+        </View>
+        {isWide && calDay === null && (
+          <View style={[styles.calDetail, styles.calDetailWide]}>
+            <Text style={styles.empty}>Pilih tanggal untuk melihat jam absen hari itu.</Text>
+          </View>
+        )}
         {calDay !== null && (
-          <View style={styles.calDetailBox}>
-            <Text style={styles.calDetailTitle}>
+          <View style={[styles.calDetail, isWide && styles.calDetailWide]}>
+            <Text style={styles.sectionTitle}>
               {calDay}{' '}
               {new Date(calYear, calMonth, 1).toLocaleDateString('id-ID', {
                 month: 'long',
@@ -1631,23 +1417,17 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
               if (dayLogs.length === 0) {
                 if (holidayName) {
                   return (
-                    <View style={styles.holidayBannerBox}>
-                      <Feather name="flag" size={16} color={colors.danger} style={{ marginRight: 8 }} />
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.holidayBannerTitle}>Libur Nasional</Text>
-                        <Text style={styles.holidayBannerSub}>{holidayName}</Text>
-                      </View>
-                    </View>
+                    <Text style={[styles.empty, { color: colors.dangerInk }]}>Libur nasional: {holidayName}</Text>
                   );
                 }
                 if (isOffDay(key)) {
-                  return <Text style={styles.calDetailEmpty}>{isWeekendDateString(key) ? 'Hari libur akhir pekan (Sabtu/Minggu).' : 'Libur sesuai jadwal shift.'}</Text>;
+                  return <Text style={styles.empty}>{isWeekendDateString(key) ? 'Hari libur akhir pekan (Sabtu/Minggu).' : 'Libur sesuai jadwal shift.'}</Text>;
                 }
                 const joinDate = user.createdAt ? user.createdAt.slice(0, 10) : null;
                 if (joinDate && key < joinDate) {
-                  return <Text style={[styles.calDetailEmpty, { color: colors.muted }]}>Belum terdaftar sebagai karyawan pada tanggal ini.</Text>;
+                  return <Text style={styles.empty}>Belum terdaftar sebagai karyawan pada tanggal ini.</Text>;
                 }
-                return <Text style={styles.calDetailEmpty}>Tidak ada absen di tanggal ini.</Text>;
+                return <Text style={styles.empty}>Tidak ada presensi di tanggal ini.</Text>;
               }
               return dayLogs.map(renderLogRow);
             })()}
@@ -1658,325 +1438,139 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
   );
 
   const renderIzinTab = () => {
-    if (leaveViewMode === 'create') {
-      return (
-        <View style={{ flex: 1 }}>
+    const form = (
           <LeaveRequestForm
+            key={`${leaveCategoryFilter}-${leaveFormRun}`}
             initialCategory={leaveCategoryFilter}
             onSubmit={async (data) => {
               await handleLeaveFormSubmit(data);
               setLeaveViewMode('list');
+              setLeaveFormRun((n) => n + 1);
             }}
-            onBack={() => setLeaveViewMode('list')}
+            onBack={isWide ? undefined : () => setLeaveViewMode('list')}
             loading={submitting}
             leaveQuota={user.leaveQuota ?? DEFAULT_LEAVE_QUOTA}
             leaveUsedFor={(year) => leaveDaysUsed(userHistory, user.id, year, true, isOffDay)}
             isOff={isOffDay}
           />
-        </View>
-      );
-    }
+    );
+    if (leaveViewMode === 'create' && !isWide) return <View style={{ flex: 1 }}>{form}</View>;
 
-    const filteredUserLeaves = userLeaves.filter((item) => {
-      const isLembur = Boolean(item.reason && item.reason.includes('[LEMBUR]'));
-      const isTelat = !isLembur && Boolean(item.reason && item.reason.includes('[TELAT'));
-      const isSakit = !isLembur && !isTelat && (item.status === 'sakit' || Boolean(item.reason && item.reason.includes('[SAKIT]')));
-      if (leaveCategoryFilter === 'lembur') return isLembur;
-      if (leaveCategoryFilter === 'telat') return isTelat;
-      if (leaveCategoryFilter === 'sakit') return isSakit;
-      if (leaveCategoryFilter === 'izin') return !isLembur && !isSakit && !isTelat;
-      return true;
-    });
+    const filteredUserLeaves = userLeaves.filter((item) => leaveKind(item) === leaveCategoryFilter);
 
-    const filterOptions: Array<{
-      key: 'izin' | 'sakit' | 'lembur' | 'telat';
-      label: string;
-      icon: keyof typeof Feather.glyphMap;
-      color: string;
-    }> = [
-      { key: 'izin', label: 'Izin (Penuh / 1/2 Hari)', icon: 'calendar', color: colors.primary },
-      { key: 'sakit', label: 'Sakit', icon: 'activity', color: colors.izin },
-      { key: 'telat', label: 'Izin Telat', icon: 'clock', color: '#B45309' },
-      { key: 'lembur', label: 'Lembur', icon: 'zap', color: '#D97706' },
+    const KINDS: Array<{ key: LeaveKind; label: string; create: string; empty: string }> = [
+      { key: 'izin', label: 'Izin', create: 'Ajukan izin', empty: 'Belum ada pengajuan izin. Izin bisa sehari penuh atau setengah hari.' },
+      { key: 'sakit', label: 'Sakit', create: 'Laporkan sakit', empty: 'Belum ada laporan sakit.' },
+      { key: 'telat', label: 'Telat', create: 'Beri tahu akan telat', empty: 'Belum ada pemberitahuan telat. Pakai ini bila Anda terlambat karena keperluan mendadak.' },
+      { key: 'lembur', label: 'Lembur', create: 'Ajukan lembur', empty: 'Belum ada pengajuan lembur.' },
     ];
-    const currentFilterOpt = filterOptions.find((o) => o.key === leaveCategoryFilter) || filterOptions[0];
+    const kind = KINDS.find((o) => o.key === leaveCategoryFilter) || KINDS[0];
 
-    return (
+    const list = (
       <ScrollView
+        style={isWide && { flex: 1 }}
         refreshControl={refreshControl}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={[styles.page, isWide && styles.izinPage]}
       >
-        {/* Header Bersih Tanpa Tombol + Ajukan Baru */}
-        <View style={styles.tabHeaderRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.greeting}>Pengajuan Keperluan</Text>
-            <Text style={styles.date}>Pantau status izin, sakit, izin telat, dan penugasan lembur dari admin cabang</Text>
-          </View>
+        <View style={styles.pageHead}>
+          <Text style={styles.pageTitle} accessibilityRole="header">Pengajuan</Text>
         </View>
 
-        {hasAnyShift && (
-          <ShiftSwapPanel user={user} shifts={companyShifts} swaps={mySwaps} onChanged={loadSwaps} />
+        <View style={styles.kinds} accessibilityRole="tablist">
+          {KINDS.map((opt) => {
+            const on = opt.key === kind.key;
+            return (
+              <TouchableOpacity
+                key={opt.key}
+                onPress={() => {
+                  select();
+                  setLeaveCategoryFilter(opt.key);
+                }}
+                style={[styles.kind, on && styles.kindOn]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: on }}
+              >
+                <Text style={[styles.placeText, on && styles.placeTextOn]}>{opt.label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {!isWide && (
+          <Button
+            title={kind.create}
+            onPress={() => setLeaveViewMode('create')}
+            style={{ marginBottom: spacing.lg }}
+          />
         )}
 
-        {/* Dropdown Kategori Pengajuan (Izin, Sakit, Izin Telat, Lembur — Tanpa Opsi Semua) */}
-        <View style={styles.dropdownSectionWrap}>
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => {
-              select();
-              setShowCategoryDropdown((prev) => !prev);
-            }}
-            style={[styles.dropdownTriggerBtn, neoShadow.sm]}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-              <View style={[styles.dropdownIconCircle, { backgroundColor: currentFilterOpt.color + '1A' }]}>
-                <Feather name={currentFilterOpt.icon} size={16} color={currentFilterOpt.color} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.dropdownSubLabel}>Kategori Keperluan</Text>
-                <Text style={styles.dropdownActiveLabel}>{currentFilterOpt.label}</Text>
-              </View>
-            </View>
-            <Feather
-              name={showCategoryDropdown ? 'chevron-up' : 'chevron-down'}
-              size={18}
-              color={colors.ink}
-            />
-          </TouchableOpacity>
-
-          {showCategoryDropdown && (
-            <View style={[styles.dropdownMenuCard, neoShadow.md]}>
-              {filterOptions.map((opt) => {
-                const isSelected = leaveCategoryFilter === opt.key;
-                return (
-                  <TouchableOpacity
-                    key={opt.key}
-                    activeOpacity={0.7}
-                    onPress={() => {
-                      select();
-                      setLeaveCategoryFilter(opt.key);
-                      setShowCategoryDropdown(false);
-                    }}
-                    style={[
-                      styles.dropdownMenuItem,
-                      isSelected && styles.dropdownMenuItemActive,
-                    ]}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                      <Feather name={opt.icon} size={16} color={opt.color} />
-                      <Text
-                        style={[
-                          styles.dropdownMenuItemText,
-                          isSelected && styles.dropdownMenuItemTextActive,
-                        ]}
-                      >
-                        {opt.label}
-                      </Text>
-                    </View>
-                    {isSelected && (
-                      <Feather name="check" size={16} color={colors.primary} />
-                    )}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          )}
-        </View>
-
         {filteredUserLeaves.length === 0 ? (
-          <View style={[styles.emptyLeaveCard, neoShadow.sm]}>
-            <View style={styles.emptyLeaveIconWrap}>
-              <Feather name={currentFilterOpt.icon} size={32} color={currentFilterOpt.color} />
-            </View>
-            <Text style={styles.emptyLeaveTitle}>Belum Ada Pengajuan {currentFilterOpt.label.split(' ')[0]}</Text>
-            <Text style={styles.emptyLeaveSub}>
-              {leaveCategoryFilter === 'lembur'
-                ? 'Belum ada catatan tugas lembur. Tekan tombol di bawah untuk membuat penugasan lembur baru.'
-                : leaveCategoryFilter === 'telat'
-                ? 'Belum ada pemberitahuan terlambat. Tekan tombol di bawah bila Anda terlambat datang karena keperluan mendadak.'
-                : leaveCategoryFilter === 'sakit'
-                ? 'Belum ada surat izin sakit yang diajukan ke admin cabang.'
-                : 'Belum ada permohonan izin cuti atau keperluan mendesak yang diajukan.'}
-            </Text>
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => {
-                select();
-                setLeaveViewMode('create');
-              }}
-              style={styles.emptyActionBtn}
-            >
-              <Feather name="plus" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
-              <Text style={styles.emptyActionBtnText}>Buat Pengajuan Sekarang</Text>
-            </TouchableOpacity>
-          </View>
+          <Text style={styles.empty}>{kind.empty}</Text>
         ) : (
-          <View style={{ gap: 12 }}>
-            {filteredUserLeaves.map((item) => {
-              const isLembur = Boolean(item.reason && item.reason.includes('[LEMBUR]'));
-              const isTelat = !isLembur && Boolean(item.reason && item.reason.includes('[TELAT'));
-              const isSakit = !isLembur && !isTelat && (item.status === 'sakit' || Boolean(item.reason && item.reason.includes('[SAKIT]')));
-              const isApproved = item.approvalStatus === 'approved';
-              const isRejected = item.approvalStatus === 'rejected';
-              const isPending = item.approvalStatus === 'pending';
-
-              const badgeBg = isApproved
-                ? colors.successSoft
-                : isRejected
-                ? colors.dangerSoft
-                : colors.pulangSoft;
-
-              const badgeText = isApproved
-                ? colors.successInk
-                : isRejected
-                ? colors.danger
-                : colors.pulang;
-
-              const statusLabel = isApproved
-                ? 'Disetujui Admin'
-                : isRejected
-                ? 'Ditolak'
-                : 'Menunggu Persetujuan';
-
+          <Card>
+            {filteredUserLeaves.map((item, i) => {
+              const isTelat = leaveKind(item) === 'telat';
+              const title = isTelat
+                ? 'Izin telat'
+                : kind.key === 'izin' && item.reason?.includes('SETENGAH HARI')
+                ? 'Izin setengah hari'
+                : kind.label;
               return (
-                <View key={item.id} style={[styles.leaveHistoryCard, neoShadow.sm]}>
-                  <View style={styles.leaveHistoryTop}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-                      <View style={[
-                        styles.leaveHistoryIconWrap,
-                        {
-                          backgroundColor: isLembur
-                            ? '#FEF3C7'
-                            : isTelat
-                            ? '#FEF3C7'
-                            : isSakit
-                            ? colors.izinSoft
-                            : colors.primarySoft,
-                        }
-                      ]}>
-                        <Feather
-                          name={isLembur ? 'zap' : isTelat ? 'clock' : isSakit ? 'activity' : 'calendar'}
-                          size={18}
-                          color={isLembur ? '#D97706' : isTelat ? '#B45309' : isSakit ? colors.izin : colors.primary}
-                        />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.leaveHistoryTitle}>
-                          {isLembur
-                            ? 'Penugasan Lembur'
-                            : isTelat
-                            ? 'Izin Terlambat'
-                            : isSakit
-                            ? 'Surat Sakit'
-                            : item.reason && item.reason.includes('SETENGAH HARI')
-                            ? 'Izin Setengah Hari'
-                            : 'Pengajuan Izin'}
-                        </Text>
-                        <Text style={styles.leaveHistoryDates}>
-                          {item.startDate || item.date} s.d. {item.endDate || item.date}
-                        </Text>
-                      </View>
-                    </View>
-                    <View style={[styles.leaveStatusPill, { backgroundColor: badgeBg }]}>
-                      <Feather
-                        name={isApproved ? 'check-circle' : isRejected ? 'x-circle' : 'clock'}
-                        size={12}
-                        color={badgeText}
-                        style={{ marginRight: 4 }}
-                      />
-                      <Text style={[styles.leaveStatusPillText, { color: badgeText }]}>
-                        {statusLabel}
-                      </Text>
-                    </View>
+                <View key={item.id} style={[styles.request, i === 0 && styles.requestFirst]}>
+                  <View style={styles.leaveHead}>
+                    <Text style={styles.logTitle}>{title}, {dateRange(item)}</Text>
+                    <ApprovalStatusText item={item} />
                   </View>
-
-                  {item.reason ? (
-                    <View style={styles.leaveReasonBox}>
-                      <Text style={styles.leaveReasonLabel}>Keterangan Alasan:</Text>
-                      <Text style={styles.leaveReasonContent}>"{item.reason}"</Text>
-                    </View>
-                  ) : null}
-
-                  {item.reviewNote ? (
-                    <View style={styles.leaveAdminNoteBox}>
-                      <Text style={styles.leaveAdminNoteLabel}>Catatan dari Admin Cabang:</Text>
-                      <Text style={styles.leaveAdminNoteContent}>"{item.reviewNote}"</Text>
-                    </View>
-                  ) : null}
-
-                  {(item.documentUrl || item.photoUrl) ? (
-                    <View style={styles.leaveAttachmentRow}>
-                      {item.documentUrl ? (
-                        <TouchableOpacity
-                          style={styles.attachmentChip}
-                          onPress={() => setSelectedLog(item)}
-                          activeOpacity={0.7}
-                        >
-                          <Feather name="paperclip" size={13} color={colors.primaryDark} style={{ marginRight: 4 }} />
-                          <Text style={styles.attachmentChipText}>Dokumen Surat</Text>
-                        </TouchableOpacity>
-                      ) : null}
-                      {item.photoUrl ? (
-                        <TouchableOpacity
-                          style={styles.attachmentChip}
-                          onPress={() => setSelectedLog(item)}
-                          activeOpacity={0.7}
-                        >
-                          <Feather name="image" size={13} color={colors.primaryDark} style={{ marginRight: 4 }} />
-                          <Text style={styles.attachmentChipText}>Foto Bukti</Text>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                  ) : null}
-
-                  <View style={styles.leaveCardFooter}>
-                    <Text style={styles.leaveCardFooterText}>
-                      Diajukan: {formatLogDate(item.createdAt || item.clockInTime)} • {formatLogTime(item.createdAt || item.clockInTime)} WIB
-                    </Text>
-
+                  {item.reason ? <Text style={styles.body}>{plainReason(item.reason)}</Text> : null}
+                  {item.reviewNote ? <Text style={styles.body}>Catatan admin: {item.reviewNote}</Text> : null}
+                  <Text style={styles.logSub}>
+                    Dikirim {formatLogDate(item.createdAt || item.clockInTime)}, {formatLogTime(item.createdAt || item.clockInTime)}
+                  </Text>
+                  <View style={styles.requestActions}>
+                    {item.documentUrl || item.photoUrl ? (
+                      <TouchableOpacity style={styles.sectionAction} onPress={() => setSelectedLog(item)} accessibilityRole="button">
+                        <Text style={styles.linkText}>{item.documentUrl ? 'Lihat surat' : 'Lihat foto'}</Text>
+                      </TouchableOpacity>
+                    ) : null}
                     {(item.endDate || item.date) >= todayStr && item.approvalStatus !== 'rejected' && !isTelat && (
                       <TouchableOpacity
-                        style={styles.cancelLeaveCardBtn}
+                        style={styles.sectionAction}
+                        accessibilityRole="button"
                         onPress={() => {
                           openAppDialog({
-                            title: 'Cabut Izin Ini?',
-                            message: `Apakah Anda ingin mencabut izin ini mulai hari ini (${todayStr}) karena sudah masuk kerja? Hari sebelum ini tetap sah tercatat sebagai izin.`,
+                            title: 'Batalkan pengajuan ini?',
+                            message: 'Pengajuan dibatalkan mulai hari ini. Hari yang sudah lewat tetap tercatat.',
                             icon: 'calendar',
                             variant: 'primary',
                             singleButton: false,
-                            confirmText: 'Ya, Cabut Izin',
-                            cancelText: 'Batal',
+                            confirmText: 'Batalkan pengajuan',
+                            cancelText: 'Kembali',
                             onConfirm: () => handleCancelLeaveAndClockIn(item.id),
                           });
                         }}
                       >
-                        <Feather name="user-check" size={13} color={colors.primaryDark} style={{ marginRight: 4 }} />
-                        <Text style={styles.cancelLeaveCardBtnText}>Cabut Izin (Masuk Kerja)</Text>
+                        <Text style={[styles.linkText, { color: colors.danger }]}>Batalkan</Text>
                       </TouchableOpacity>
                     )}
                   </View>
                 </View>
               );
             })}
+          </Card>
+        )}
 
-            {/* Tombol Buat Pengajuan Baru di bawah list */}
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => {
-                select();
-                setLeaveViewMode('create');
-              }}
-              style={[styles.bottomCreateLeaveBtn, neoShadow.sm]}
-            >
-              <Feather name="plus" size={16} color={colors.primaryDark} style={{ marginRight: 6 }} />
-              <Text style={styles.bottomCreateLeaveBtnText}>
-                + Ajukan {currentFilterOpt.label.split(' ')[0]} Baru
-              </Text>
-            </TouchableOpacity>
-          </View>
+        {hasAnyShift && (
+          <ShiftSwapPanel user={user} shifts={companyShifts} swaps={mySwaps} onChanged={loadSwaps} />
         )}
       </ScrollView>
+    );
+    if (!isWide) return list;
+    return (
+      <View style={styles.izinWide}>
+        {list}
+        <View style={{ flex: 1, minWidth: 0 }}>{form}</View>
+      </View>
     );
   };
 
@@ -2008,29 +1602,39 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
         onBack={() => setActiveTab('presensi')}
         onLogout={confirmLogout}
         onUpdateUser={onUpdateUser}
+        isBottomSheet
       />
     </View>
   );
 
+  const nav = (
+    <BottomNavBar
+      wide={isWide}
+      activeTab={activeTab}
+      onTabChange={(tab) => {
+        setShowProfileDrawer(false);
+        setActiveTab(tab);
+      }}
+      userName={user.fullName}
+      userAvatarUrl={user.avatarUrl}
+      isProfileOpen={showProfileDrawer && !isWide}
+      onProfilePress={isWide ? undefined : () => setShowProfileDrawer((prev) => !prev)}
+    >
+      <LeaderboardButton rank={myRank} onPress={() => setShowLeaderboard(true)} color={colors.ink} />
+      <NotificationBell userId={user.id} />
+    </BottomNavBar>
+  );
+
   return (
     <View style={styles.outer}>
+      {isWide && nav}
       {activeTab === 'presensi' && renderPresensiTab()}
       {activeTab === 'kegiatan' && renderKegiatanTab()}
       {activeTab === 'kalender' && renderKalenderTab()}
       {activeTab === 'izin' && renderIzinTab()}
 
-      {/* Persistent Bottom Navbar (5 Tabs with Real User Avatar) */}
-      <BottomNavBar
-        activeTab={activeTab}
-        onTabChange={(tab) => {
-          setShowProfileDrawer(false);
-          setActiveTab(tab);
-        }}
-        userAvatarUrl={user.avatarUrl}
-        userName={user.fullName}
-        isProfileOpen={showProfileDrawer}
-        onProfilePress={() => setShowProfileDrawer((prev) => !prev)}
-      />
+      {activeTab === 'profil' && renderProfilTab()}
+      {!isWide && nav}
 
       <LeaderboardModal
         visible={showLeaderboard}
@@ -2040,7 +1644,7 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
       />
 
       {/* 3/4 Height Profile Bottom Sheet with Darkened Backdrop */}
-      {showProfileDrawer && (
+      {showProfileDrawer && !isWide && (
         <View style={styles.profileDrawerBackdrop}>
           <TouchableOpacity
             activeOpacity={1}
@@ -2048,18 +1652,15 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
             onPress={() => setShowProfileDrawer(false)}
           />
           <View style={[styles.profileDrawerSheet, neoShadow.lg]}>
-            {/* Top Drag Handle */}
-            <View style={styles.drawerHandleBar} />
-
-            {/* Drawer Header */}
             <View style={styles.drawerHeaderRow}>
-              <Text style={styles.drawerTitle}>Profil Pengguna</Text>
+              <Text style={styles.sectionTitle}>Profil</Text>
               <TouchableOpacity
                 onPress={() => setShowProfileDrawer(false)}
-                hitSlop={12}
                 style={styles.drawerCloseBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Tutup profil"
               >
-                <Feather name="x" size={20} color={colors.ink} />
+                <Feather name="x" size={22} color={colors.ink} />
               </TouchableOpacity>
             </View>
 
@@ -2084,23 +1685,15 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
           setPendingLeaveData(null);
         }}
         onConfirmPhoto={handleConfirmPhotoSubmit}
-        attendanceTypeLabel={`${mode === 'masuk' ? 'Masuk' : 'Pulang'} (${place === 'kantor' ? (nearestOffice?.officeName || 'Kantor') : 'Di Luar'})`}
-        metadata={{
-          userName: user.fullName,
-          department: user.department || 'Operasional',
-          companyName: user?.companyName || 'PresensiPro',
-          sessionLabel: mode === 'masuk' ? 'PRESENSI MASUK' : 'PRESENSI PULANG',
-          statusLabel: mode === 'masuk' ? (isLateCheckIn ? 'Terlambat' : 'Tepat Waktu') : 'Selesai',
-          officeName: place === 'kantor' ? (nearestOffice?.officeName || 'Kantor Cabang') : 'Presensi Di Luar',
-          distanceText:
+        attendanceTypeLabel={`Absen ${mode}, ${place === 'kantor' ? (nearestOffice?.officeName || 'kantor') : 'di luar kantor'}`}
+        stamp={{
+          title: mode === 'masuk' ? 'Masuk' : 'Pulang',
+          color: mode === 'masuk' ? colors.masuk : colors.pulang,
+          place:
             place === 'kantor'
-              ? currentDistance !== null
-                ? `${formatDistance(currentDistance)} (${isWithinRadius ? 'Dalam Radius' : 'Di Luar Radius'})`
-                : 'Jarak Terdeteksi'
-              : '',
-          latitude: currentCoords.latitude,
-          longitude: currentCoords.longitude,
-          deviceModel: user.deviceModel,
+              ? (nearestOffice?.officeName || 'Kantor') + (currentDistance !== null ? `, ${formatDistance(currentDistance)} dari titik kantor` : '')
+              : 'Di luar kantor',
+          name: user.fullName,
         }}
       />
 
@@ -2108,9 +1701,9 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
         visible={showLogoutDialog}
         onClose={() => setShowLogoutDialog(false)}
         onConfirm={onLogout}
-        title="Konfirmasi Keluar"
-        message="Apakah Anda yakin ingin keluar dari akun ini?"
-        confirmText="Ya, Keluar"
+        title="Keluar dari akun?"
+        message="Anda perlu memasukkan email dan kata sandi lagi untuk masuk."
+        confirmText="Keluar"
         cancelText="Batal"
         icon="log-out"
         variant="danger"
@@ -2120,11 +1713,9 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
         visible={dialogConfig.visible}
         onClose={closeAppDialog}
         onConfirm={() => {
-          if (dialogConfig.onConfirm) {
-            dialogConfig.onConfirm();
-          } else {
-            closeAppDialog();
-          }
+          // Tutup dulu: onConfirm boleh membuka dialog berikutnya
+          closeAppDialog();
+          dialogConfig.onConfirm?.();
         }}
         title={dialogConfig.title}
         message={dialogConfig.message}
@@ -2135,135 +1726,132 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
         singleButton={dialogConfig.singleButton}
       />
 
+      <Modal visible={!!receipt} onClose={closeReceipt} title={`Absen ${receipt?.session || ''} tersimpan`}>
+        {receipt && (
+          <View>
+            <Image source={{ uri: receipt.photo }} style={styles.receiptPhoto} resizeMode="contain" accessibilityLabel="Foto absen Anda" />
+            {receiptLog ? (
+              <View style={styles.facts}>
+                {(
+                  [
+                    // Di web jam dan tempat sudah ada di stempel foto
+                    ['Jam ' + receipt.session, Platform.OS === 'web' ? null : formatLogTime(receiptLog.clockInTime) + ' WIB'],
+                    ['Status', receipt.session === 'pulang' || isOffDay(receipt.date) ? null : receiptLate ? `Telat ${duration(receiptLate)}` : 'Tepat waktu'],
+                    ['Tempat', Platform.OS === 'web' ? null : receiptLog.type === 'daring' ? 'Di luar kantor' : receiptLog.officeName],
+                    ['Jam pulang', receipt.session === 'masuk' && !isOffDay(receipt.date) ? workEndStr + ' WIB' : null],
+                  ] as Array<[string, string | null | undefined]>
+                ).map(([label, value]) =>
+                  value ? (
+                    <View key={label} style={styles.fact}>
+                      <Text style={styles.factLabel}>{label}</Text>
+                      <Text style={styles.factValue}>{value}</Text>
+                    </View>
+                  ) : null
+                )}
+              </View>
+            ) : null}
+            <Button title="Selesai" onPress={closeReceipt} />
+          </View>
+        )}
+      </Modal>
+
       {/* Detail log + foto bukti */}
-      <Modal visible={!!selectedLog} onClose={() => setSelectedLog(null)} title="Bukti Kehadiran">
+      <Modal visible={!!selectedLog} onClose={() => setSelectedLog(null)} title="Rincian presensi">
         {selectedLog && (
           <ScrollView showsVerticalScrollIndicator={false}>
           <View>
-            <View style={styles.modalHeaderRow}>
-              {selectedLog.reason && selectedLog.reason.includes('[TELAT') ? (
-                selectedLog.approvalStatus === 'pending' ? (
-                  <Badge type="menunggu" label="Telat (Menunggu)" />
-                ) : selectedLog.approvalStatus === 'rejected' ? (
-                  <Badge type="ditolak" label="Telat (Ditolak)" />
-                ) : (
-                  <Badge type="telat" />
-                )
-              ) : selectedLog.type === 'izin_sakit' && selectedLog.approvalStatus === 'pending' ? (
-                <Badge type="menunggu" />
-              ) : selectedLog.type === 'izin_sakit' && selectedLog.approvalStatus === 'rejected' ? (
-                <Badge type="ditolak" />
-              ) : (
-                <Badge type={selectedLog.type} />
-              )}
-              <Text style={styles.modalDate}>{formatLogDate(selectedLog.clockInTime)}</Text>
-            </View>
-            <View style={styles.infoBox}>
-              <Text style={styles.infoText}>
-                {selectedLog.reason && selectedLog.reason.includes('[TELAT')
-                  ? 'Izin Telat'
-                  : selectedLog.sessionType === 'izin_sakit'
-                  ? 'Izin/Sakit'
-                  : isOffDay(selectedLog.date)
-                    ? `Lembur (${selectedLog.sessionType === 'pulang' ? 'pulang' : 'masuk'})`
-                    : selectedLog.sessionType === 'pulang'
-                      ? 'Pulang'
-                      : 'Masuk'}
-                : {formatLogTime(selectedLog.clockInTime)} WIB
+            <View style={styles.leaveHead}>
+              <Text style={styles.sectionTitle}>
+                {selectedLog.sessionType === 'izin_sakit' || selectedLog.type === 'izin_sakit'
+                  ? { izin: 'Izin', sakit: 'Sakit', telat: 'Izin telat', lembur: 'Pengajuan lembur' }[leaveKind(selectedLog)]
+                  : `${isOffDay(selectedLog.date) ? 'Lembur, absen' : 'Absen'} ${selectedLog.sessionType === 'pulang' ? 'pulang' : 'masuk'}`}
               </Text>
-              {selectedLog.officeName ? (
-                <Text style={styles.infoText}>
-                  Kantor: {selectedLog.officeName}
-                </Text>
-              ) : null}
-              {selectedLog.distanceMeters ? (
-                <Text style={styles.infoText}>
-                  Jarak ke kantor: {selectedLog.distanceMeters} meter
-                </Text>
-              ) : null}
-              {selectedLog.reason ? (
-                <Text style={styles.infoText}>Catatan: {selectedLog.reason}</Text>
-              ) : null}
+              {selectedLog.type === 'izin_sakit' ? <ApprovalStatusText item={selectedLog} /> : <Badge type={selectedLog.type} />}
+            </View>
+            <View style={styles.facts}>
+              {(
+                [
+                  ['Waktu', `${formatLogDate(selectedLog.clockInTime)}, ${formatLogTime(selectedLog.clockInTime)} WIB`],
+                  ['Kantor', selectedLog.officeName],
+                  ['Jarak ke kantor', selectedLog.distanceMeters ? `${selectedLog.distanceMeters} meter` : null],
+                  ['Catatan', selectedLog.reason ? plainReason(selectedLog.reason) : null],
+                ] as Array<[string, string | null | undefined]>
+              ).map(([label, value]) =>
+                value ? (
+                  <View key={label} style={styles.fact}>
+                    <Text style={styles.factLabel}>{label}</Text>
+                    <Text style={styles.factValue}>{value}</Text>
+                  </View>
+                ) : null
+              )}
               {selectedLog.latitude != null && selectedLog.longitude != null ? (
                 <TouchableOpacity
                   activeOpacity={0.7}
                   onPress={() => Linking.openURL(`https://www.google.com/maps?q=${selectedLog.latitude},${selectedLog.longitude}`).catch(() => {})}
-                  style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}
+                  style={styles.sectionAction}
+                  accessibilityRole="link"
                 >
-                  <Text style={styles.infoText}>Koordinat: </Text>
-                  <Text style={{ color: colors.primary, fontWeight: '700', textDecorationLine: 'underline' }}>
-                    {selectedLog.latitude.toFixed(6)}, {selectedLog.longitude.toFixed(6)} (Buka di Google Maps ↗)
-                  </Text>
+                  <Text style={styles.linkText}>Lihat lokasi di peta</Text>
                 </TouchableOpacity>
               ) : null}
             </View>
             {selectedLog.photoUrl ? (
-              <View style={styles.photoSection}>
-                <View style={styles.photoHeaderRow}>
-                  <Text style={styles.photoTitle}>Foto bukti presensi:</Text>
-                  {resolveMediaUrl(selectedLog.photoUrl) ? (
-                    <TouchableOpacity
-                      onPress={() => Linking.openURL(resolveMediaUrl(selectedLog.photoUrl)!).catch(() => {})}
-                      hitSlop={8}
-                    >
-                      <Text style={styles.photoOpenLink}>Buka Foto Penuh ↗</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-                <View style={styles.photoFrame}>
-                  <Image
-                    source={{ uri: resolveMediaUrl(selectedLog.photoUrl) || selectedLog.photoUrl }}
-                    style={styles.fullPhoto}
-                    resizeMode="cover"
-                  />
-                </View>
+              <View style={{ marginBottom: spacing.md }}>
+                <Image
+                  source={{ uri: resolveMediaUrl(selectedLog.photoUrl) || selectedLog.photoUrl }}
+                  style={styles.fullPhoto}
+                  resizeMode="contain"
+                  accessibilityLabel="Foto bukti presensi"
+                />
+                {resolveMediaUrl(selectedLog.photoUrl) ? (
+                  <TouchableOpacity
+                    onPress={() => Linking.openURL(resolveMediaUrl(selectedLog.photoUrl)!).catch(() => {})}
+                    style={styles.sectionAction}
+                    accessibilityRole="link"
+                  >
+                    <Text style={styles.linkText}>Buka foto ukuran penuh</Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
             ) : (
-              <Text style={styles.noPhotoText}>Tidak ada foto bukti untuk catatan ini.</Text>
+              <Text style={styles.empty}>Tidak ada foto untuk catatan ini.</Text>
             )}
             {selectedLog.documentUrl ? (
-              <View style={styles.photoSection}>
-                <Text style={styles.photoTitle}>Dokumen surat izin/sakit:</Text>
+              <View style={{ marginBottom: spacing.md }}>
                 {/\.(png|jpe?g|webp|gif)(\?|#|$)/i.test(selectedLog.documentUrl) ? (
-                  <Image source={{ uri: selectedLog.documentUrl }} style={styles.fullPhoto} resizeMode="contain" />
+                  <Image source={{ uri: selectedLog.documentUrl }} style={styles.fullPhoto} resizeMode="contain" accessibilityLabel="Surat izin atau sakit" />
                 ) : (
-                  <TouchableOpacity
-                    activeOpacity={0.7}
-                    style={styles.docOpenBtn}
+                  <Button
+                    variant="outline"
+                    title="Buka surat"
                     onPress={() => Linking.openURL(selectedLog.documentUrl as string).catch(() => {
-                      Alert.alert('Gagal', 'Tidak bisa membuka dokumen.');
+                      Alert.alert('Gagal', 'Surat tidak bisa dibuka.');
                     })}
-                  >
-                    <Feather name="file-text" size={18} color={colors.primaryDark} style={{ marginRight: 8 }} />
-                    <Text style={styles.docOpenText}>Buka Dokumen Surat</Text>
-                  </TouchableOpacity>
+                  />
                 )}
               </View>
             ) : null}
 
             {(selectedLog.type === 'izin_sakit' || selectedLog.sessionType === 'izin_sakit') && (
-              <TouchableOpacity
-                activeOpacity={0.8}
+              <Button
+                variant="outline"
+                title="Batalkan pengajuan ini"
+                textColor={colors.danger}
                 onPress={() => {
-                  select();
                   const targetId = selectedLog.id;
                   setSelectedLog(null);
                   openAppDialog({
-                    title: 'Batalkan Pengajuan Izin?',
-                    message: 'Apakah Anda yakin ingin membatalkan/mencabut pengajuan izin ini? Data izin akan dihapus sehingga Anda dapat melakukan presensi kerja kembali.',
+                    title: 'Batalkan pengajuan?',
+                    message: 'Pengajuan ini dihapus dan Anda bisa absen kerja seperti biasa.',
                     icon: 'alert-triangle',
                     variant: 'danger',
                     singleButton: false,
-                    confirmText: 'Ya, Batalkan Izin',
+                    confirmText: 'Batalkan pengajuan',
                     cancelText: 'Kembali',
                     onConfirm: () => handleCancelLeaveAndClockIn(targetId),
                   });
                 }}
-                style={styles.cancelLeaveModalBtn}
-              >
-                <Feather name="trash-2" size={15} color="#FFFFFF" style={{ marginRight: 6 }} />
-                <Text style={styles.cancelLeaveModalBtnText}>Batalkan / Cabut Izin Ini</Text>
-              </TouchableOpacity>
+              />
             )}
           </View>
           </ScrollView>
@@ -2274,1702 +1862,127 @@ Apakah Anda sedang dinas luar atau tugas lapangan?`,
 };
 
 const styles = StyleSheet.create({
-  outer: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  // Toast "belum absen" — menggantung dari atas, oranye
+  outer: { flex: 1, backgroundColor: colors.background },
   toast: {
     position: 'absolute',
     top: 12,
     left: 16,
     right: 16,
     zIndex: 50,
+    maxWidth: 480,
+    alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
+    gap: spacing.sm,
     backgroundColor: colors.secondary,
-    borderWidth: 1,
-    borderColor: colors.secondaryBorder,
-    borderRadius: radius.md,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-  },
-  toastText: {
-    flex: 1,
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: '#FFFFFF',
-    lineHeight: 22,
-  },
-  toastClose: {
-    padding: 6,
-    marginLeft: 8,
-  },
-  scroll: {
-    padding: 12,
-    paddingBottom: 110,
-  },
-  greeting: {
-    fontSize: fontSize.xl,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  date: {
-    fontSize: fontSize.md,
-    color: colors.muted,
-    marginTop: 2,
-    marginBottom: spacing.md,
-  },
-  tabHeader: {
-    marginBottom: spacing.md,
-  },
-  tabHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.md,
-  },
-  printSlipBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  printSlipText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.primaryDark,
-  },
-  statusCard: {
-    backgroundColor: colors.surface,
-  },
-  statusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  statusText: {
-    flex: 1,
-    marginLeft: spacing.md,
-  },
-  statusTitle: {
-    fontSize: fontSize.md,
-    fontWeight: '700',
-    color: colors.ink,
-    lineHeight: 24,
-  },
-  statusSub: {
-    fontSize: fontSize.sm,
-    color: colors.muted,
-    marginTop: 2,
-  },
-  savedNote: {
-    fontSize: fontSize.xs,
-    color: colors.successInk,
-    marginTop: 4,
-    fontWeight: '700',
-  },
-  sectionTitle: {
-    fontSize: fontSize.md,
-    fontWeight: '700',
-    color: colors.ink,
-    marginTop: spacing.lg,
-    marginBottom: spacing.sm,
-  },
-  // --- Masuk & Pulang sejajar ---
-  duoRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  actionBtn: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: radius.lg,
-    backgroundColor: colors.surface,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    minHeight: 62,
-    justifyContent: 'center',
-  },
-  actionText: {
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: colors.ink,
-    marginTop: 4,
-  },
-  actionSub: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.muted,
-    marginTop: 1,
-  },
-  actionTextActive: {
-    color: '#FFFFFF',
-  },
-  // --- Div terpisah izin/sakit ---
-  izinCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
     borderRadius: radius.md,
     padding: spacing.md,
-    marginTop: spacing.sm,
   },
-  izinIconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.sm,
-    backgroundColor: colors.izinSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.izinBorder,
-  },
-  izinTextWrap: {
+  toastText: { flex: 1, fontSize: fontSize.sm, fontWeight: '600', color: colors.ink },
+
+  hero: { backgroundColor: colors.primary, paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xl },
+  heroWide: { paddingHorizontal: 32, paddingTop: 40, paddingBottom: 40 },
+  heroInner: { width: '100%', maxWidth: 1116, alignSelf: 'center' },
+  heroSplit: { flexDirection: 'row', alignItems: 'stretch', gap: 56 },
+  heroClock: { flex: 1, minWidth: 0, justifyContent: 'space-between' },
+  actionPanel: { width: 460, padding: 28, borderRadius: radius.xl, backgroundColor: colors.surface },
+  heroTop: { flexDirection: 'row', alignItems: 'center', minHeight: 48 },
+  hello: { flex: 1, minWidth: 0, fontSize: fontSize.md, fontWeight: '500', color: colors.surface },
+  clock: { fontSize: fontSize.display, lineHeight: 72, fontWeight: '700', color: colors.surface, fontVariant: ['tabular-nums'], marginTop: spacing.xs },
+  heroDate: { fontSize: fontSize.sm, color: colors.surface },
+
+  home: { width: '100%', maxWidth: 600, alignSelf: 'center', padding: spacing.lg, paddingBottom: 40 },
+  homeWide: { maxWidth: 1180, flexDirection: 'row', gap: 56, paddingTop: spacing.sm, paddingHorizontal: 32 },
+  homeMain: { flex: 1, minWidth: 0 },
+  homeSide: { width: 460 },
+  status: { fontSize: fontSize.lg, lineHeight: 28, fontWeight: '600', color: colors.ink },
+  statusSub: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted, marginTop: 4 },
+  fieldLabel: { fontSize: fontSize.sm, fontWeight: '500', color: colors.ink, marginTop: spacing.lg, marginBottom: spacing.xs },
+  fieldError: { fontSize: fontSize.sm, color: colors.dangerInk, marginTop: 6 },
+  placeRow: { flexDirection: 'row', gap: spacing.sm },
+  place: {
     flex: 1,
-  },
-  izinTitle: {
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  izinSub: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: colors.muted,
-    marginTop: 2,
-  },
-  izinArrow: {
-    width: 28,
-    height: 28,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surfaceSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  // --- Lokasi kantor/rumah ---
-  placeBtn: {
-    flex: 1,
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 14,
+    borderWidth: 2,
+    borderColor: colors.border,
     borderRadius: radius.md,
     backgroundColor: colors.surface,
-    borderWidth: 1.5,
-    borderColor: colors.border,
   },
-  placeBtnActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primaryDark,
-  },
-  placeText: {
+  placeOn: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  placeText: { fontSize: fontSize.sm, fontWeight: '500', color: colors.muted },
+  placeTextOn: { color: colors.primaryDark, fontWeight: '600' },
+  reasonInput: {
+    minHeight: 52,
+    borderWidth: 1,
+    borderColor: colors.muted,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
     fontSize: fontSize.md,
-    fontWeight: '700',
     color: colors.ink,
-  },
-  label: {
-    fontSize: fontSize.md,
-    fontWeight: '700',
-    color: colors.ink,
-    marginBottom: 8,
-  },
-  input: {
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 14,
-    fontSize: fontSize.md,
-    color: colors.ink,
-    minHeight: 56,
   },
-  inputError: {
-    borderColor: colors.danger,
-  },
-  fieldError: {
-    fontSize: fontSize.xs,
-    color: colors.danger,
-    fontWeight: '700',
-    marginTop: 6,
-  },
-  // --- Lokasi + peta ---
-  officeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    padding: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  officeBadgeText: {
-    flex: 1,
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  locRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.sm,
-  },
-  locText: {
-    fontSize: fontSize.md,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  refresh: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    padding: 10,
-  },
-  refreshText: {
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: colors.primary,
-  },
-  warnBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.dangerSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    padding: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  warnText: {
-    flex: 1,
-    fontSize: fontSize.xs,
-    color: colors.danger,
-    fontWeight: '700',
-    lineHeight: 20,
-  },
-  blockBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    padding: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  blockText: {
-    flex: 1,
-    fontSize: fontSize.xs,
-    color: colors.ink,
-    fontWeight: '600',
-    lineHeight: 20,
-  },
-  dialogBody: {
-    paddingBottom: spacing.sm,
-  },
-  dialogText: {
-    fontSize: fontSize.md,
-    color: colors.ink,
-    lineHeight: 26,
-  },
-  locBadge: {
-    borderRadius: radius.sm,
-    padding: spacing.sm,
-    marginTop: spacing.sm,
-    alignItems: 'center',
-  },
-  inBadge: {
-    backgroundColor: colors.successSoft,
-  },
-  outBadge: {
-    backgroundColor: colors.dangerSoft,
-  },
-  locBadgeText: {
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-  },
-  mainBtn: {
-    marginTop: spacing.md,
-    backgroundColor: colors.primary,
-    borderColor: colors.primaryDark,
-  },
-  // --- Logs mingguan & bulanan ---
-  logCard: {
-    paddingVertical: spacing.sm,
-  },
-  logRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    borderBottomWidth: 1.5,
-    borderBottomColor: colors.surfaceMuted,
-  },
-  logThumb: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.md,
-    marginRight: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surfaceSoft,
-  },
-  logFallback: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.md,
-    marginRight: 12,
-    backgroundColor: colors.surfaceSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logInfo: {
-    flex: 1,
-    marginRight: 8,
-  },
-  logTitle: {
-    fontSize: fontSize.md,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  logSub: {
-    fontSize: fontSize.xs,
-    fontWeight: '600',
-    color: colors.muted,
-    marginTop: 3,
-  },
-  emptyBox: {
-    alignItems: 'center',
-    paddingVertical: 28,
-  },
-  emptyText: {
-    fontSize: fontSize.sm,
-    color: colors.muted,
-    marginTop: 10,
-    fontWeight: '600',
-  },
-  floatingScrollTopBtn: {
-    position: 'absolute',
-    bottom: 76,
-    right: 20,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...Platform.select({
-      ios: {
-        shadowColor: colors.ink,
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.08,
-        shadowRadius: 4,
-      },
-      android: { elevation: 4 },
-      web: { boxShadow: '0 2px 8px rgba(15, 23, 42, 0.08)' },
-    }),
-    zIndex: 40,
-  },
-  // --- Modal detail log ---
-  calDetailBox: {
-    marginTop: spacing.md,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  calDetailTitle: {
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: colors.ink,
-    marginBottom: 4,
-  },
-  calDetailEmpty: {
-    fontSize: fontSize.sm,
-    color: colors.muted,
-    fontWeight: '600',
-    paddingVertical: 8,
-  },
-  holidayBannerBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.izinSoft,
-    borderWidth: 1,
-    borderColor: colors.izinBorder,
-    borderRadius: radius.md,
-    padding: 12,
-    marginVertical: 6,
-  },
-  holidayBannerTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.dangerInk,
-    textTransform: 'uppercase',
-    letterSpacing: 0.3,
-  },
-  holidayBannerSub: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.ink,
-    marginTop: 2,
-  },
-  modalHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-  },
-  modalDate: {
-    fontSize: fontSize.md,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  infoBox: {
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 16,
-    borderRadius: radius.md,
-    marginBottom: 16,
-  },
-  infoText: {
-    fontSize: fontSize.sm,
-    color: colors.ink,
-    marginBottom: 6,
-    fontWeight: '600',
-  },
-  photoSection: {
-    marginTop: 8,
-  },
-  photoHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  photoOpenLink: {
-    fontSize: fontSize.xs,
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
-  photoTitle: {
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  photoFrame: {
-    width: '100%',
-    height: 260,
-    borderRadius: radius.md,
-    backgroundColor: colors.surfaceSoft,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  fullPhoto: {
-    width: '100%',
-    height: '100%',
-    borderRadius: radius.md,
-  },
-  docOpenBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.primaryDark,
-    borderRadius: radius.md,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-  },
-  docOpenText: {
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: colors.primaryDark,
-  },
-  noPhotoText: {
-    fontSize: fontSize.sm,
-    color: colors.muted,
-    fontWeight: '600',
-    textAlign: 'center',
-    paddingVertical: 12,
-  },
-  // Modern Colorful Mobile Style
-  welcomeCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 20,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: colors.borderMuted,
-    marginBottom: 12,
-  },
-  welcomeTopRow: {
+  stamps: { gap: spacing.sm, marginTop: spacing.md },
+  stamp: {
+    minHeight: 60,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-  },
-  welcomeLogo: {
-    width: 44,
-    height: 44,
-  },
-  welcomeAppSubtitle: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: colors.primaryDark,
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-  },
-  welcomeGreeting: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#0F2942',
-    letterSpacing: -0.3,
-    marginTop: 2,
-  },
-  dateBadgeMini: {
-    backgroundColor: '#EBF3FF',
-    borderRadius: radius.md,
-    paddingVertical: 5,
-    paddingHorizontal: 9,
-    borderWidth: 1,
-    borderColor: '#99C2FF',
-  },
-  dateBadgeMiniText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#0066FF',
-  },
-  welcomeDivider: {
-    height: 1,
-    backgroundColor: colors.borderMuted,
-    marginVertical: 10,
-  },
-  welcomeBottomRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  welcomeShiftWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  welcomeShiftText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.ink,
-  },
-  welcomeRecapLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  welcomeRecapText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.primary,
-  },
-
-  // Section Headers
-  sectionHeaderWrap: {
-    marginBottom: 8,
-    marginTop: 6,
-    paddingHorizontal: 2,
-  },
-  sectionTitleMain: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0F2942',
-    letterSpacing: -0.2,
-  },
-  sectionSubtitleMain: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: colors.muted,
-    marginTop: 1,
-  },
-
-  // Modern Map Card with Overlays
-  modernMapCard: {
-    position: 'relative',
-    borderRadius: 18,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    marginBottom: 8,
-  },
-  mapFloatingPill: {
-    position: 'absolute',
-    bottom: 10,
-    left: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.borderMuted,
-    maxWidth: '75%',
-    zIndex: 10,
-  },
-  mapPillDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    marginRight: 6,
-  },
-  mapFloatingPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  mapFloatingFab: {
-    position: 'absolute',
-    bottom: 10,
-    right: 10,
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: colors.borderMuted,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 10,
-  },
-
-  // Place Switcher
-  placeSelectorContainer: {
-    marginBottom: 14,
-  },
-  placePillSwitchBar: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  placePillOption: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 14,
-    backgroundColor: colors.surface,
-    borderWidth: 1.5,
-    borderColor: '#CBD5E1',
-  },
-  placePillOptionActiveKantor: {
-    backgroundColor: '#0066FF', // Vibrant crisp bright royal blue (sangat cerah & tajam)
-    borderColor: '#0066FF',
-  },
-  placePillOptionActiveLuar: {
-    backgroundColor: '#FF6B00', // Vibrant warm sunset orange (sangat cerah, hangat, tidak pudar)
-    borderColor: '#FF6B00',
-  },
-  placePillOptionText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#334155',
-  },
-  placePillOptionTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-  },
-  reasonCardInlineModern: {
-    marginTop: 8,
-    padding: 10,
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-
-  // Colour Action Cards Duo (Masuk Hijau, Pulang Oranye)
-  colourCardsDuoRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 16,
-  },
-  lateAlert: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    backgroundColor: colors.dangerSoft,
-    borderWidth: 1,
-    borderColor: '#FCA5A5',
-    borderRadius: radius.md,
-    padding: 12,
-    marginBottom: 16,
-  },
-  lateAlertTitle: {
-    fontSize: fontSize.sm,
-    fontWeight: '800',
-    color: colors.danger,
-  },
-  lateAlertSub: {
-    fontSize: fontSize.xs,
-    color: '#7F1D1D',
-    marginTop: 2,
-    fontWeight: '600',
-    lineHeight: 17,
-  },
-  lateQuickBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#FFFBEB',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    borderRadius: radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 16,
-  },
-  lateQuickIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.sm,
-    backgroundColor: '#FEF3C7',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  lateQuickTitle: {
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: '#92400E',
-  },
-  lateQuickSub: {
-    fontSize: fontSize.xs,
-    color: '#B45309',
-    marginTop: 1,
-    fontWeight: '600',
-  },
-  colourCard: {
-    flex: 1,
-    minHeight: 115,
-    borderRadius: 18,
-    padding: 14,
-    justifyContent: 'space-between',
-  },
-  masukCardBg: {
-    backgroundColor: '#16A34A', // Vibrant Emerald Green
-  },
-  masukCardDoneBg: {
-    backgroundColor: '#15803D',
-  },
-  pulangCardBg: {
-    backgroundColor: '#FF6B00', // Crisp vibrant bright sunset orange
-  },
-  pulangCardDoneBg: {
-    backgroundColor: '#E05A00',
-  },
-  pulangCardLockedBg: {
-    backgroundColor: '#64748B', // Soft slate gray when locked (no clash with orange warning banner)
-    opacity: 0.9,
-  },
-  colourCardTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  colourIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.24)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  donePillTag: {
-    backgroundColor: 'rgba(255, 255, 255, 0.28)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radius.full,
-  },
-  donePillTagText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  lockPillTag: {
-    backgroundColor: 'rgba(15, 23, 42, 0.35)',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: radius.full,
-  },
-  lockPillTagText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  colourCardContent: {
-    marginTop: 10,
-  },
-  colourCardActionText: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    letterSpacing: -0.2,
-  },
-  colourCardSubText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.9)',
-    marginTop: 2,
-  },
-
-  // History Section
-  historySectionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-    paddingHorizontal: 2,
-  },
-  showAllLinkBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  showAllLinkBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.primary,
-  },
-  modernLedgerCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 14,
-    paddingVertical: 4,
-    marginBottom: 32,
-  },
-
-  // Modern Clean Dashboard Header (Kompak & Zero-Scroll)
-  masthead: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: 10,
-  },
-  mastheadTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  employeeInfo: {
-    flex: 1,
-    marginRight: 8,
-  },
-  greetingText: {
-    fontSize: 12,
-    color: colors.muted,
-    fontWeight: '600',
-  },
-  employeeName: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: colors.ink,
-    letterSpacing: -0.2,
-  },
-  deptMiniPill: {
-    backgroundColor: colors.primarySoft,
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    borderRadius: radius.sm,
-  },
-  deptMiniPillText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: colors.primaryDark,
-  },
-  dateBadge: {
-    backgroundColor: colors.surfaceSoft,
-    borderRadius: radius.sm,
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    alignItems: 'flex-end',
-    borderWidth: 1,
-    borderColor: colors.borderMuted,
-  },
-  dateBadgeDay: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: colors.muted,
-  },
-  dateBadgeTime: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: colors.primaryDark,
-  },
-  mastheadDivider: {
-    height: 1,
-    backgroundColor: colors.borderMuted,
-    marginVertical: 8,
-  },
-  mastheadBottomRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  shiftCol: {
-    flex: 1,
-  },
-  bottomRowLabel: {
-    fontSize: 10,
-    color: colors.muted,
-    fontWeight: '500',
-    marginBottom: 2,
-  },
-  shiftValueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  shiftTimeText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.ink,
-  },
-  onTimeStatusText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.success,
-  },
-  lateStatusText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.danger,
-  },
-  recapLink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  recapValueText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.primary,
-  },
-
-  // Banner status jika sudah absen
-  todaySuccessBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.successSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    padding: 10,
-    marginBottom: 10,
-  },
-  todaySuccessTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.successInk,
-  },
-  todaySuccessSub: {
-    fontSize: 10,
-    color: colors.muted,
-    marginTop: 2,
-    fontWeight: '500',
-  },
-
-  // Konsol Presensi
-  consoleCard: {
-    backgroundColor: colors.surface,
+    paddingHorizontal: spacing.lg,
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: 12,
-    marginBottom: 14,
-  },
-  stepTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.ink,
-    marginBottom: 6,
-  },
-  sessionSection: {
-    marginBottom: 10,
-  },
-  segmentedConsole: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  segmentBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.md,
-    backgroundColor: colors.surfaceSoft,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    minHeight: 62,
-  },
-  segmentBtnActiveMasuk: {
-    backgroundColor: colors.masukSoft,
-    borderColor: colors.masukBorder,
-  },
-  segmentBtnActivePulang: {
-    backgroundColor: colors.pulangSoft,
-    borderColor: colors.pulangBorder,
-  },
-  segmentBtnLocked: {
-    opacity: 0.55,
-  },
-  segmentText: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: colors.muted,
-  },
-  segmentTextActiveMasuk: {
-    color: colors.primaryDark,
-    fontWeight: '800',
-  },
-  segmentTextActivePulang: {
-    color: colors.secondaryDark,
-    fontWeight: '800',
-  },
-  segmentSub: {
-    fontSize: 10,
-    color: colors.muted,
-    marginTop: 2,
-    fontWeight: '600',
-  },
-  locationToggleWrap: {
-    marginTop: 10,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  locationSectionTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.ink,
-    marginBottom: 6,
-  },
-  largeLocationRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  largeLocationBtn: {
-    flex: 1,
-    minHeight: 46,
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: radius.md,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    backgroundColor: colors.surfaceSoft,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  largeLocationBtnActiveKantor: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  largeLocationBtnActiveLuar: {
-    backgroundColor: colors.secondaryDark,
-    borderColor: colors.secondaryDark,
-  },
-  largeLocationIconWrap: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
     backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 6,
   },
-  largeLocationIconActive: {
-    backgroundColor: 'rgba(255, 255, 255, 0.25)',
-  },
-  largeLocationTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: colors.ink,
-  },
-  largeLocationTextActive: {
-    color: '#FFFFFF',
-  },
-  largeLocationSub: {
-    fontSize: 10,
-    color: colors.muted,
-    marginTop: 1,
-  },
-  largeLocationSubActive: {
-    color: 'rgba(255, 255, 255, 0.9)',
-  },
-  reasonCardInline: {
-    marginTop: 10,
-    padding: 10,
-    backgroundColor: colors.surfaceSoft,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  locationSection: {
-    marginBottom: 8,
-  },
-  locationToggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  locationPillSwitch: {
-    flexDirection: 'row',
-    backgroundColor: colors.surfaceSoft,
-    borderRadius: radius.md,
-    padding: 3,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  locationPillBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radius.sm,
-  },
-  locationPillActive: {
-    backgroundColor: colors.primary,
-  },
-  locationPillText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.muted,
-  },
-  locationPillTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  reasonContainer: {
-    marginBottom: 10,
-    padding: 10,
-    backgroundColor: colors.surfaceSoft,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  reasonLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.ink,
-    marginBottom: 6,
-  },
-  reasonInput: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: 13,
-    color: colors.ink,
-    minHeight: 44,
-    ...(Platform.OS === 'web' ? ({ outlineStyle: 'none', outlineWidth: 0 } as any) : {}),
-  },
-  reasonInputError: {
-    borderColor: colors.danger,
-  },
-  mapSectionWrap: {
-    marginTop: 14,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.borderMuted,
-  },
-  mapHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-    paddingHorizontal: 2,
-  },
-  mapHeaderText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  mapHeaderSub: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: colors.faint,
-  },
-  mapContainer: {
-    borderRadius: radius.md,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  locationStatusBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surfaceSoft,
-    borderRadius: radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginTop: 10,
-  },
-  locationStatusLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    marginRight: 10,
-  },
-  statusIndicatorDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    marginRight: 8,
-  },
-  locationStatusTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  locationStatusSub: {
-    fontSize: 11,
-    color: colors.muted,
-    marginTop: 1,
-    fontWeight: '500',
-  },
-  refreshLocationBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  refreshLocationText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.primaryDark,
-  },
-  consoleActionBtn: {
-    marginTop: 10,
-    minHeight: 48,
-    borderRadius: radius.md,
-  },
+  stampLabel: { flex: 1, fontSize: fontSize.lg, fontWeight: '600' },
+  stampNote: { fontSize: fontSize.sm, fontVariant: ['tabular-nums'] },
+  stampTime: { fontSize: fontSize.lg, fontWeight: '700' },
+  link: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.xs },
+  linkText: { fontSize: fontSize.sm, fontWeight: '600', color: colors.primaryDark },
 
-  // Riwayat List
-  ledgerContainer: {
-    marginBottom: 32,
-  },
-  ledgerHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-    paddingHorizontal: 2,
-  },
-  ledgerSectionTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: colors.ink,
-    letterSpacing: -0.2,
-  },
-  ledgerCount: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: colors.muted,
-  },
-  ledgerCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 2,
-  },
-  todayLeaveBanner: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
-    padding: 14,
-    marginBottom: 14,
-  },
-  todayLeaveTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  leaveCategoryIconWrap: {
-    width: 28,
-    height: 28,
-    borderRadius: 7,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  todayLeaveTitle: {
-    fontSize: fontSize.xs,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  todayLeaveSub: {
-    fontSize: 11,
-    color: colors.muted,
-  },
-  leaveApprovalBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  leaveApprovalBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  todayLeaveReasonText: {
-    fontSize: fontSize.xs,
-    color: colors.ink,
-    fontStyle: 'italic',
-    marginTop: 4,
-    lineHeight: 18,
-  },
-  todayLeaveNoteBox: {
-    backgroundColor: colors.surfaceSoft,
-    padding: 8,
-    borderRadius: 6,
-    marginTop: 6,
-  },
-  todayLeaveNoteText: {
-    fontSize: 11,
-    color: colors.muted,
-    fontWeight: '600',
-  },
-  newLeaveBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.primary,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radius.md,
-  },
-  newLeaveBtnText: {
-    fontSize: fontSize.xs,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  dropdownSectionWrap: {
-    marginBottom: 14,
-    position: 'relative',
-    zIndex: 20,
-  },
-  dropdownTriggerBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  dropdownIconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dropdownSubLabel: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: colors.muted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.3,
-  },
-  dropdownActiveLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.ink,
-    marginTop: 1,
-  },
-  dropdownMenuCard: {
-    marginTop: 6,
-    backgroundColor: colors.surface,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    padding: 4,
-    gap: 2,
-  },
-  dropdownMenuItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: radius.sm,
-  },
-  dropdownMenuItemActive: {
-    backgroundColor: colors.primarySoft,
-  },
-  dropdownMenuItemText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.ink,
-  },
-  dropdownMenuItemTextActive: {
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
-  emptyLeaveCard: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
-    padding: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 10,
-  },
-  bottomCreateLeaveBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: 1.5,
-    borderColor: colors.primaryBorder,
-    borderRadius: radius.md,
-    paddingVertical: 12,
-    marginTop: 4,
-    marginBottom: 16,
-  },
-  bottomCreateLeaveBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.primaryDark,
-  },
-  emptyLeaveIconWrap: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 12,
-  },
-  emptyLeaveTitle: {
-    fontSize: fontSize.md,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  emptyLeaveSub: {
-    fontSize: fontSize.xs,
-    color: colors.muted,
-    textAlign: 'center',
-    marginTop: 4,
-    marginBottom: 16,
-    lineHeight: 18,
-  },
-  emptyActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.primary,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: radius.md,
-  },
-  emptyActionBtnText: {
-    fontSize: fontSize.xs,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  leaveHistoryCard: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
-    padding: 16,
-  },
-  leaveHistoryTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 10,
-  },
-  leaveHistoryIconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  leaveHistoryTitle: {
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  leaveHistoryDates: {
-    fontSize: 11,
-    color: colors.muted,
-    marginTop: 2,
-    fontWeight: '500',
-  },
-  leaveStatusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  leaveStatusPillText: {
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  leaveReasonBox: {
-    backgroundColor: colors.surfaceSoft,
-    padding: 10,
-    borderRadius: radius.sm,
-    marginBottom: 8,
-  },
-  leaveReasonLabel: {
-    fontSize: 10,
-    color: colors.muted,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-  },
-  leaveReasonContent: {
-    fontSize: fontSize.xs,
-    color: colors.ink,
-    marginTop: 2,
-    lineHeight: 18,
-  },
-  leaveAdminNoteBox: {
-    backgroundColor: colors.dangerSoft,
-    padding: 10,
-    borderRadius: radius.sm,
-    marginBottom: 8,
-  },
-  leaveAdminNoteLabel: {
-    fontSize: 10,
-    color: colors.danger,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-  },
-  leaveAdminNoteContent: {
-    fontSize: fontSize.xs,
-    color: colors.danger,
-    marginTop: 2,
-    lineHeight: 18,
-  },
-  leaveAttachmentRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 8,
-  },
-  attachmentChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.primarySoft,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radius.sm,
-  },
-  attachmentChipText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.primaryDark,
-  },
-  leaveCardFooter: {
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: 8,
-    marginTop: 4,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  leaveCardFooterText: {
-    fontSize: 10,
-    color: colors.muted,
-  },
-  cancelLeaveCardBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1,
-    borderColor: colors.primary,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radius.sm,
-  },
-  cancelLeaveCardBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.primaryDark,
-  },
-  cancelLeaveBannerBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-    borderRadius: radius.md,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    marginTop: 10,
-  },
-  cancelLeaveBannerBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.primaryDark,
-  },
-  cancelLeaveModalBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.danger,
-    borderRadius: radius.md,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    marginTop: 16,
-    marginBottom: 8,
-  },
-  cancelLeaveModalBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 13,
-  },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.xl, marginBottom: spacing.sm },
+  sectionTitle: { fontSize: fontSize.lg, fontWeight: '600', color: colors.ink },
+  sectionAction: { minHeight: 44, justifyContent: 'center' },
+  map: { borderRadius: radius.lg, overflow: 'hidden' },
+  empty: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted, paddingVertical: spacing.sm },
 
-  // 3/4 Height Profile Bottom Sheet Drawer
+  logRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.border },
+  logThumb: { width: 44, height: 44, borderRadius: radius.md, backgroundColor: colors.surfaceSoft },
+  logTitle: { flexShrink: 1, fontSize: fontSize.sm, fontWeight: '600', color: colors.ink },
+  logSub: { fontSize: fontSize.xs, lineHeight: 19, color: colors.muted, marginTop: 2 },
+  logTime: { fontSize: fontSize.md, fontWeight: '600', color: colors.ink, fontVariant: ['tabular-nums'] },
+  body: { fontSize: fontSize.sm, lineHeight: 22, color: colors.ink, marginTop: 4 },
+
+  leaveNow: { marginTop: spacing.md, paddingVertical: spacing.sm, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border },
+  leaveHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+
+  page: { width: '100%', maxWidth: 680, alignSelf: 'center', padding: spacing.lg, paddingBottom: 40 },
+  pageWide: { maxWidth: 1180, paddingHorizontal: 32, paddingTop: 40 },
+  calWide: { flexDirection: 'row', gap: 40, padding: 32 },
+  calDetailWide: { flex: 2, minWidth: 0, marginTop: 0, paddingTop: 0, borderTopWidth: 0, borderLeftWidth: 1, borderLeftColor: colors.border, paddingLeft: 40 },
+  izinWide: { flex: 1, width: '100%', maxWidth: 1180, alignSelf: 'center', flexDirection: 'row', gap: 56, paddingHorizontal: 32 },
+  izinPage: { maxWidth: undefined, paddingHorizontal: 0, paddingTop: 40 },
+  pageHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, minHeight: 44, marginBottom: spacing.md },
+  pageTitle: { fontSize: fontSize.xxl, fontWeight: '600', color: colors.ink },
+  calDetail: { marginTop: spacing.lg, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.xs },
+
+  kinds: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.border, marginBottom: spacing.lg },
+  kind: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: 'transparent', marginBottom: -1 },
+  kindOn: { borderBottomColor: colors.primary },
+  request: { paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.border },
+  requestFirst: { borderTopWidth: 0, paddingTop: 0 },
+  requestActions: { flexDirection: 'row', gap: spacing.xl },
+
+  facts: { marginTop: spacing.sm, marginBottom: spacing.sm },
+  fact: { flexDirection: 'row', gap: spacing.md, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.border },
+  factLabel: { width: 120, fontSize: fontSize.sm, color: colors.muted },
+  factValue: { flex: 1, fontSize: fontSize.sm, lineHeight: 22, color: colors.ink },
+  receiptPhoto: { width: '100%', height: 340 },
+  fullPhoto: { width: '100%', height: 420, borderRadius: radius.lg, backgroundColor: colors.surfaceSoft },
+
   profileDrawerBackdrop: {
     position: 'absolute',
     top: 0,
@@ -3981,37 +1994,24 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   profileDrawerSheet: {
-    height: '78%',
-    maxHeight: 740,
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    overflow: 'hidden',
-  },
-  drawerHandleBar: {
-    width: 44,
-    height: 5,
-    borderRadius: 2.5,
-    backgroundColor: colors.borderStrong,
+    height: '88%',
+    width: '100%',
+    maxWidth: 680,
     alignSelf: 'center',
-    marginTop: 10,
-    marginBottom: 4,
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    overflow: 'hidden',
   },
   drawerHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 12,
+    paddingLeft: spacing.lg,
+    paddingRight: spacing.sm,
+    minHeight: 60,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
-  drawerTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: colors.ink,
-  },
-  drawerCloseBtn: {
-    padding: 4,
-  },
+  drawerCloseBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 });

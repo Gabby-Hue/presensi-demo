@@ -1,4 +1,6 @@
 import 'react-native-url-polyfill/auto';
+import { Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
 
 export const rawSupabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
@@ -19,6 +21,8 @@ export const supabaseAnonKey = isSupabaseConfigured ? rawSupabaseAnonKey : 'eyJh
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
+    // Tanpa ini sesi di APK hanya di memori: harus login ulang tiap aplikasi ditutup. Web tetap localStorage.
+    storage: Platform.OS === 'web' ? undefined : AsyncStorage,
     persistSession: true,
     autoRefreshToken: true,
     detectSessionInUrl: false,

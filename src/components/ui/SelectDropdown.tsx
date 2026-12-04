@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
-import { ScrollView, StyleProp, StyleSheet, Text, TouchableOpacity, View, ViewStyle } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { ScrollView, StyleProp, StyleSheet, TouchableOpacity, View, ViewStyle } from 'react-native';
+import { Text } from './Text';
+import { Popover } from './Popover';
 import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, radius, touch } from '../../theme';
 import { select } from '../../services/feedbackService';
@@ -14,57 +16,71 @@ interface Props {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
+  /** Tidak digambar lagi; dipertahankan agar pemanggil lama tetap jalan. */
   icon?: keyof typeof Feather.glyphMap;
   emptyText?: string;
   accessibilityLabel?: string;
   style?: StyleProp<ViewStyle>;
+  /** Tindakan tetap di bawah daftar, misalnya menambah pilihan baru. */
+  action?: { label: string; onPress: () => void };
 }
 
-/** Dropdown pilihan sederhana; tampilan sama dengan DepartmentDropdown. */
+/** Kolom yang membuka panel: dipakai dropdown dan pemilih periode. */
+export const FieldTrigger: React.FC<{
+  text: string;
+  open: boolean;
+  onPress: () => void;
+  accessibilityLabel: string;
+  empty?: boolean;
+  icon?: keyof typeof Feather.glyphMap;
+}> = ({ text, open, onPress, accessibilityLabel, empty, icon }) => (
+  <TouchableOpacity
+    activeOpacity={0.8}
+    onPress={onPress}
+    style={[styles.trigger, open && styles.triggerOpen]}
+    accessibilityRole="button"
+    accessibilityLabel={accessibilityLabel}
+    accessibilityState={{ expanded: open }}
+  >
+    <Text style={[styles.triggerText, empty && styles.placeholder]} numberOfLines={1}>{text}</Text>
+    <Feather name={icon || (open ? 'chevron-up' : 'chevron-down')} size={18} color={open ? colors.primary : colors.muted} />
+  </TouchableOpacity>
+);
+
+/** Dropdown pilihan. Daftarnya melayang, jadi isi halaman tidak bergeser. */
 export const SelectDropdown: React.FC<Props> = ({
   options,
   value,
   onChange,
   placeholder = 'Pilih...',
-  icon = 'chevron-right',
   emptyText = 'Tidak ada pilihan.',
   accessibilityLabel,
   style,
+  action,
 }) => {
+  const anchor = useRef<View>(null);
   const [open, setOpen] = useState(false);
   const current = options.find((o) => o.value === value);
 
   return (
-    <View style={[styles.container, style]}>
-      <TouchableOpacity
-        activeOpacity={0.8}
+    <View ref={anchor} collapsable={false} style={style}>
+      <FieldTrigger
+        text={current ? current.label : placeholder}
+        empty={!current}
+        open={open}
+        accessibilityLabel={accessibilityLabel || placeholder}
         onPress={() => {
           select();
-          setOpen((o) => !o);
+          setOpen(true);
         }}
-        style={[styles.trigger, open && styles.triggerOpen]}
-        accessibilityRole="button"
-        accessibilityLabel={accessibilityLabel || placeholder}
-        accessibilityState={{ expanded: open }}
-      >
-        <View style={styles.triggerLeft}>
-          <View style={[styles.iconWrap, current && styles.iconWrapActive]}>
-            <Feather name={icon} size={16} color={current ? colors.primaryDark : colors.muted} />
-          </View>
-          <Text style={[styles.triggerText, !current && styles.placeholder]} numberOfLines={1}>
-            {current ? current.label : placeholder}
-          </Text>
-        </View>
-        <Feather name={open ? 'chevron-up' : 'chevron-down'} size={18} color={open ? colors.primary : colors.muted} />
-      </TouchableOpacity>
-
+      />
       {open && (
-        <View style={styles.panel}>
-          <ScrollView style={styles.list} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+        <Popover anchor={anchor} onClose={() => setOpen(false)} minWidth={200}>
+          <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
             {options.length === 0 ? (
               <Text style={styles.empty}>{emptyText}</Text>
             ) : (
-              options.map((o) => {
+              options.map((o, i) => {
                 const selected = o.value === value;
                 return (
                   <TouchableOpacity
@@ -75,7 +91,8 @@ export const SelectDropdown: React.FC<Props> = ({
                       onChange(o.value);
                       setOpen(false);
                     }}
-                    style={[styles.item, selected && styles.itemSelected]}
+                    style={[styles.item, i > 0 && styles.rule, selected && styles.itemSelected]}
+                    accessibilityRole="button"
                     accessibilityState={{ selected }}
                   >
                     <Text style={[styles.itemText, selected && styles.itemTextSelected]}>{o.label}</Text>
@@ -85,64 +102,45 @@ export const SelectDropdown: React.FC<Props> = ({
               })
             )}
           </ScrollView>
-        </View>
+          {action && (
+            <TouchableOpacity
+              style={[styles.item, styles.action]}
+              onPress={() => {
+                setOpen(false);
+                action.onPress();
+              }}
+              accessibilityRole="button"
+            >
+              <Text style={styles.itemTextSelected}>{action.label}</Text>
+            </TouchableOpacity>
+          )}
+        </Popover>
       )}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { position: 'relative', zIndex: 10 },
   trigger: {
     minHeight: touch.inputMinHeight,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.muted,
     borderRadius: radius.md,
     paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 10,
   },
   triggerOpen: { borderColor: colors.primary },
-  triggerLeft: { flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 10 },
-  iconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surfaceSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-  },
-  iconWrapActive: { backgroundColor: colors.primarySoft },
-  triggerText: { flex: 1, fontSize: fontSize.sm, color: colors.ink, fontWeight: '600' },
-  placeholder: { color: colors.faint, fontWeight: '400' },
-  panel: {
-    marginTop: 6,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.md,
-    overflow: 'hidden',
-    shadowColor: colors.ink,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 10,
-    elevation: 4,
-  },
-  list: { maxHeight: 220 },
-  item: {
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderBottomWidth: 1,
-    borderBottomColor: colors.surfaceSoft,
-  },
+  triggerText: { flex: 1, fontSize: fontSize.sm, color: colors.ink },
+  placeholder: { color: colors.muted },
+  list: { maxHeight: 336, flexGrow: 0, flexShrink: 1 },
+  item: { minHeight: 48, paddingVertical: 10, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  rule: { borderTopWidth: 1, borderTopColor: colors.surfaceSoft },
   itemSelected: { backgroundColor: colors.primarySoft },
-  itemText: { flex: 1, fontSize: fontSize.sm, color: colors.ink, fontWeight: '500' },
-  itemTextSelected: { color: colors.primaryDark, fontWeight: '700' },
-  empty: { padding: 14, fontSize: fontSize.sm, color: colors.muted },
+  itemText: { flex: 1, fontSize: fontSize.md, color: colors.ink },
+  itemTextSelected: { fontSize: fontSize.md, color: colors.primaryDark, fontWeight: '600' },
+  action: { borderTopWidth: 1, borderTopColor: colors.borderStrong },
+  empty: { padding: 14, fontSize: fontSize.sm, lineHeight: 22, color: colors.muted },
 });

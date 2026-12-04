@@ -1,26 +1,24 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Image,
-  KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Text, TextInput } from '../ui/Text';
+import { IconButton } from '../ui/IconButton';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { Button } from '../ui/Button';
+import { Card } from '../ui/Card';
 import { Modal } from '../ui/Modal';
 import { Feather } from '@expo/vector-icons';
-import { colors, fontSize, radius, spacing } from '../../theme';
+import { colors, fontSize, radius, spacing, touch } from '../../theme';
 import { select } from '../../services/feedbackService';
 import { todayWIB } from '../../utils/dates';
-import { formatTimeInput, overtimeHours } from '../../utils/time';
-import { DEFAULT_PROJECTS } from '../../services/activityService';
+import { formatTimeInput, maxOvertimeHours, overtimeHours } from '../../utils/time';
 import { checkLeaveQuota } from '../../utils/payroll';
 
 const CAL_MONTH_NAMES = [
@@ -55,6 +53,8 @@ const TELAT_REASON_OPTIONS = [
   'Keperluan mendadak',
 ];
 
+type ErrorField = 'reason' | 'time' | 'date';
+
 interface LeaveRequestFormProps {
   initialCategory?: 'izin' | 'sakit' | 'lembur' | 'telat';
   onSubmit: (data: {
@@ -63,7 +63,8 @@ interface LeaveRequestFormProps {
     reason: string;
     documentUrl?: string;
   }) => void;
-  onBack: () => void;
+  /** Kosong: form tampil di samping daftar (laptop), tanpa tombol kembali. */
+  onBack?: () => void;
   loading?: boolean;
   /** Kuota cuti tahunan & yang sudah terpakai (termasuk pengajuan menunggu). */
   leaveQuota?: number;
@@ -92,13 +93,24 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
   const [overtimeEnd, setOvertimeEnd] = useState('20:00');
   const [arrivalTime, setArrivalTime] = useState('09:00');
   const [reason, setReason] = useState('');
-  const [telatReasonOpen, setTelatReasonOpen] = useState(false);
   const [telatCustomReason, setTelatCustomReason] = useState(false);
   const [attachedUri, setAttachedUri] = useState<string | undefined>(undefined);
   const [attachedName, setAttachedName] = useState<string>('');
   const [pickerFor, setPickerFor] = useState<'start' | 'end' | null>(null);
   const [pickerYear, setPickerYear] = useState(() => new Date().getFullYear());
   const [pickerMonth, setPickerMonth] = useState(() => new Date().getMonth());
+
+  const [error, setError] = useState<{ field: ErrorField; text: string } | null>(null);
+
+  useEffect(() => {
+    setError(null);
+  }, [reason, startDate, endDate, arrivalTime, overtimeStart, overtimeEnd, durationMode]);
+
+  // Dialog untuk memberi tahu, teks di kolomnya supaya tetap terlihat setelah dialog ditutup.
+  const reject = (field: ErrorField, title: string, text: string) => {
+    setError({ field, text });
+    Alert.alert(title, text);
+  };
 
   const openPicker = (which: 'start' | 'end') => {
     select();
@@ -137,10 +149,10 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
       setTelatCustomReason(false);
       setReason(value);
     }
-    setTelatReasonOpen(false);
   };
 
-  const handlePickDocument = async () => {    try {
+  const handlePickDocument = async () => {
+    try {
       const res = await DocumentPicker.getDocumentAsync({
         type: ['image/*', 'application/pdf'],
         copyToCacheDirectory: true,
@@ -166,17 +178,18 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
 
   const handleSubmit = () => {
     if (!reason.trim()) {
-      Alert.alert(
+      reject(
+        'reason',
         leaveCategory === 'lembur'
-          ? 'Uraian Lembur Diperlukan'
+          ? 'Pekerjaan lembur belum diisi'
           : leaveCategory === 'telat'
-          ? 'Alasan Terlambat Diperlukan'
-          : 'Alasan Diperlukan',
+          ? 'Alasan telat belum diisi'
+          : 'Alasan belum diisi',
         leaveCategory === 'lembur'
-          ? 'Mohon isi target tugas atau alasan lembur secara jelas.'
+          ? 'Tuliskan pekerjaan yang akan Anda lakukan saat lembur.'
           : leaveCategory === 'telat'
-          ? 'Mohon isi penyebab keterlambatan secara jelas (mis. macet, ban bocor, keperluan mendadak).'
-          : 'Mohon isi keterangan atau alasan pengajuan secara jelas.'
+          ? 'Pilih salah satu alasan atau tulis alasan Anda sendiri.'
+          : 'Tuliskan alasan pengajuan Anda.'
       );
       return;
     }
@@ -184,7 +197,7 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
     if (leaveCategory === 'telat') {
       const timeMatch = /^([01]?\d|2[0-3])[:.]([0-5]\d)$/.exec(arrivalTime.trim());
       if (!timeMatch) {
-        Alert.alert('Jam Tidak Valid', 'Isi perkiraan jam datang dengan format HH:MM, contoh 09:30.');
+        reject('time', 'Jam tidak valid', 'Isi perkiraan jam datang dengan format HH:MM, contoh 09:30.');
         return;
       }
       const normalizedTime = `${String(Number(timeMatch[1])).padStart(2, '0')}:${timeMatch[2]}`;
@@ -202,7 +215,12 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
     if (leaveCategory === 'lembur') {
       const hours = overtimeHours(overtimeStart, overtimeEnd);
       if (!hours) {
-        Alert.alert('Jam Tidak Valid', 'Isi jam lembur dengan format HH:MM, contoh 17:00, dan jam selesai harus setelah jam mulai.');
+        reject('time', 'Jam tidak valid', 'Isi jam lembur dengan format HH:MM, contoh 17:00, dan jam selesai harus setelah jam mulai.');
+        return;
+      }
+      const max = maxOvertimeHours(!!isOff?.(startDate));
+      if (hours > max) {
+        reject('time', 'Lembur terlalu lama', `Lembur maksimal ${max} jam di ${max === 4 ? 'hari kerja' : 'hari libur'}. Pengajuan ini ${hours} jam.`);
         return;
       }
       const fullReason = `[LEMBUR] ${overtimeStart} - ${overtimeEnd} (${hours} Jam) | ${reason.trim()}`;
@@ -217,7 +235,7 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
     }
 
     if (durationMode === 'full' && endDate < startDate) {
-      Alert.alert('Tanggal Tidak Valid', 'Tanggal selesai izin tidak boleh lebih awal dari tanggal mulai.');
+      reject('date', 'Tanggal tidak valid', 'Tanggal selesai izin tidak boleh lebih awal dari tanggal mulai.');
       return;
     }
 
@@ -226,7 +244,7 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
         startDate, durationMode === 'half' ? startDate : endDate, durationMode === 'half', leaveQuota, leaveUsedFor, isOff
       );
       if (quotaError) {
-        Alert.alert('Kuota Cuti Tidak Cukup', quotaError);
+        reject('date', 'Kuota cuti tidak cukup', quotaError);
         return;
       }
     }
@@ -245,636 +263,304 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
     });
   };
 
-  return (
-    <View style={styles.safeArea}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.flex}
-      >
-        {/* Top App Bar Header */}
-        <View style={styles.topBar}>
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={onBack}
-            style={styles.backButton}
-            hitSlop={12}
-          >
-            <Feather name="arrow-left" size={22} color={colors.ink} />
-          </TouchableOpacity>
-          <View style={styles.topBarTextWrap}>
-            <Text style={styles.topBarTitle}>
-              {leaveCategory === 'lembur'
-                ? 'Formulir Lembur'
-                : leaveCategory === 'telat'
-                ? 'Izin Terlambat'
-                : leaveCategory === 'sakit'
-                ? 'Surat Izin Sakit'
-                : 'Pengajuan Izin / Cuti'}
-            </Text>
-            <Text style={styles.topBarSubtitle}>
-              {leaveCategory === 'lembur'
-                ? 'Pengajuan Jam Kerja Lembur'
-                : leaveCategory === 'telat'
-                ? 'Pemberitahuan Terlambat Datang'
-                : leaveCategory === 'sakit'
-                ? 'Formulir Izin Sakit Karyawan'
-                : 'Formulir Permohonan Izin Karyawan'}
-            </Text>
-          </View>
-          <View style={{ width: 42 }} />
-        </View>
+  const overtimeTotal = overtimeHours(overtimeStart, overtimeEnd);
 
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-        >
+  const renderError = (field: ErrorField) =>
+    error?.field === field ? <Text style={styles.error} accessibilityRole="alert">{error.text}</Text> : null;
+
+  const renderDateField = (label: string, which: 'start' | 'end', value: string) => (
+    <View style={styles.dateCol}>
+      <Text style={styles.label}>{label}</Text>
+      <TouchableOpacity
+        activeOpacity={0.8}
+        onPress={() => openPicker(which)}
+        style={[styles.dateButton, error?.field === 'date' && styles.inputError]}
+        accessibilityRole="button"
+        accessibilityLabel={`${label}, ${formatDisplayDate(value)}`}
+      >
+        <Text style={styles.dateValue}>{formatDisplayDate(value)}</Text>
+        <Feather name="calendar" size={18} color={colors.muted} />
+      </TouchableOpacity>
+    </View>
+  );
+
+  const renderTimeField = (label: string, value: string, onChange: (v: string) => void, placeholder: string) => (
+    <View style={styles.dateCol}>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput
+        style={[styles.input, styles.inputTime, error?.field === 'time' && styles.inputError]}
+        value={value}
+        onChangeText={(t) => onChange(formatTimeInput(t))}
+        keyboardType="number-pad"
+        maxLength={5}
+        placeholder={placeholder}
+        placeholderTextColor={colors.muted}
+        accessibilityLabel={label}
+      />
+    </View>
+  );
+
+  const renderChoice = (label: string, selected: boolean, onPress: () => void) => (
+    <TouchableOpacity
+      key={label}
+      activeOpacity={0.8}
+      onPress={onPress}
+      style={[styles.choice, selected && styles.choiceOn]}
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
+    >
+      <Text style={[styles.choiceText, selected && styles.choiceTextOn]}>{label}</Text>
+      {selected && <Feather name="check" size={20} color={colors.primary} />}
+    </TouchableOpacity>
+  );
+
+  const renderSlot = (label: string, selected: boolean, onPress: () => void) => (
+    <TouchableOpacity
+      key={label}
+      activeOpacity={0.8}
+      onPress={() => {
+        select();
+        onPress();
+      }}
+      style={[styles.slot, selected && styles.choiceOn]}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+    >
+      <Text style={[styles.slotText, selected && styles.choiceTextOn]}>{label}</Text>
+    </TouchableOpacity>
+  );
+
+  const renderReasonInput = (placeholder: string) => (
+    <TextInput
+      style={[styles.input, styles.textArea, error?.field === 'reason' && styles.inputError]}
+      value={reason}
+      onChangeText={setReason}
+      multiline
+      numberOfLines={4}
+      placeholder={placeholder}
+      placeholderTextColor={colors.muted}
+      textAlignVertical="top"
+      accessibilityLabel={leaveCategory === 'lembur' ? 'Pekerjaan yang akan dilakukan' : 'Alasan'}
+    />
+  );
+
+  const renderAttachment = (label: string) => (
+    <View>
+      <Text style={styles.label}>{label} (opsional)</Text>
+      {attachedUri ? (
+        <View style={styles.attachedRow}>
+          {/\.(png|jpe?g|webp|gif)$/i.test(attachedName || '') || attachedUri.startsWith('data:image') ? (
+            <Image source={{ uri: attachedUri }} style={styles.attachedThumb} />
+          ) : (
+            <Feather name="file-text" size={22} color={colors.muted} />
+          )}
+          <Text style={styles.attachedName} numberOfLines={1}>{attachedName || 'Berkas terlampir'}</Text>
+          <IconButton icon="trash-2" danger label="Hapus berkas" onPress={() => setAttachedUri(undefined)} />
+        </View>
+      ) : (
+        <>
+          <Button title="Pilih berkas" icon="paperclip" variant="outline" onPress={handlePickDocument} />
+          <Text style={styles.hint}>Foto (JPG atau PNG) atau PDF.</Text>
+        </>
+      )}
+    </View>
+  );
+
+  return (
+    <View style={styles.page}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[styles.scrollContent, !onBack && styles.beside]}
+        keyboardShouldPersistTaps="handled"
+      >
+        {onBack && (
+          <TouchableOpacity activeOpacity={0.7} onPress={onBack} disabled={loading} style={styles.back} accessibilityRole="button">
+            <Feather name="arrow-left" size={20} color={colors.primaryDark} />
+            <Text style={styles.backText}>Kembali</Text>
+          </TouchableOpacity>
+        )}
+        <Text style={styles.title} accessibilityRole="header">
+          {leaveCategory === 'lembur'
+            ? 'Ajukan lembur'
+            : leaveCategory === 'telat'
+            ? 'Ajukan izin telat'
+            : leaveCategory === 'sakit'
+            ? 'Ajukan izin sakit'
+            : 'Ajukan izin atau cuti'}
+        </Text>
+        {leaveCategory === 'izin' && leaveQuota != null && (
+          <Text style={styles.subtitle}>
+            Sisa cuti tahun ini {Math.max(0, leaveQuota - leaveUsed)} dari {leaveQuota} hari.
+          </Text>
+        )}
+
+        <Card style={styles.form}>
           {leaveCategory === 'lembur' ? (
             <>
-              {/* Card 1: Tanggal & Jam Lembur */}
-              <View style={styles.sectionCard}>
-                <Text style={styles.label}>Tanggal & Jam Pelaksanaan Lembur</Text>
+              <View style={styles.dateRow}>{renderDateField('Tanggal lembur', 'start', startDate)}</View>
 
-                <Text style={styles.subLabel}>Tanggal Lembur</Text>
-                <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={() => openPicker('start')}
-                  style={[styles.inputWrap, { marginBottom: 14 }]}
-                >
-                  <Feather name="calendar" size={16} color={colors.primary} style={styles.inputIcon} />
-                  <Text style={styles.dateValue}>{formatDisplayDate(startDate)}</Text>
-                  <Feather name="chevron-down" size={16} color={colors.faint} />
-                </TouchableOpacity>
-
-                <Text style={styles.subLabel}>Rentang Jam Lembur</Text>
-                <View style={styles.otTimeRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.otTimeLabel}>Mulai</Text>
-                    <TextInput
-                      style={styles.otTimeInput}
-                      value={overtimeStart}
-                      onChangeText={(t) => setOvertimeStart(formatTimeInput(t))}
-                      keyboardType="number-pad"
-                      maxLength={5}
-                      placeholder="17:00"
-                      placeholderTextColor={colors.faint}
-                    />
-                  </View>
-                  <View style={{ alignSelf: 'center', marginTop: 14, paddingHorizontal: 6 }}>
-                    <Text style={{ color: colors.muted, fontWeight: '700' }}>—</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.otTimeLabel}>Selesai</Text>
-                    <TextInput
-                      style={styles.otTimeInput}
-                      value={overtimeEnd}
-                      onChangeText={(t) => setOvertimeEnd(formatTimeInput(t))}
-                      keyboardType="number-pad"
-                      maxLength={5}
-                      placeholder="20:00"
-                      placeholderTextColor={colors.faint}
-                    />
-                  </View>
+              <View>
+                <View style={styles.dateRow}>
+                  {renderTimeField('Jam mulai', overtimeStart, setOvertimeStart, '17:00')}
+                  {renderTimeField('Jam selesai', overtimeEnd, setOvertimeEnd, '20:00')}
                 </View>
-
-                {/* Shortcut Jam Lembur */}
-                <View style={styles.otQuickSlotsRow}>
+                {renderError('time')}
+                <View style={styles.slotRow}>
                   {[
-                    ['17:00', '19:00', '2 Jam'],
-                    ['17:00', '20:00', '3 Jam'],
-                    ['17:00', '21:00', '4 Jam'],
-                    ['18:00', '21:00', '3 Jam'],
-                  ].map(([s, e, lbl]) => (
-                    <TouchableOpacity
-                      key={`${s}-${e}`}
-                      onPress={() => {
-                        select();
-                        setOvertimeStart(s);
-                        setOvertimeEnd(e);
-                      }}
-                      style={[
-                        styles.otQuickSlotBtn,
-                        overtimeStart === s && overtimeEnd === e && styles.otQuickSlotBtnActive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.otQuickSlotText,
-                          overtimeStart === s && overtimeEnd === e && styles.otQuickSlotTextActive,
-                        ]}
-                      >
-                        {s}-{e} ({lbl})
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
+                    ['17:00', '19:00'],
+                    ['17:00', '20:00'],
+                    ['17:00', '21:00'],
+                    ['18:00', '21:00'],
+                  ].map(([s, e]) =>
+                    renderSlot(`${s} - ${e}`, overtimeStart === s && overtimeEnd === e, () => {
+                      setOvertimeStart(s);
+                      setOvertimeEnd(e);
+                    })
+                  )}
                 </View>
-
-                {/* Badge Estimasi Jam */}
-                {(() => {
-                  const estHours = overtimeHours(overtimeStart, overtimeEnd) ?? 0;
-                  return (
-                    <View style={styles.otEstimateBanner}>
-                      <Feather name="zap" size={14} color="#B45309" style={{ marginRight: 6 }} />
-                      <Text style={styles.otEstimateText}>
-                        Estimasi Penugasan: <Text style={{ fontWeight: '800' }}>{estHours} Jam Lembur</Text>
-                      </Text>
-                    </View>
-                  );
-                })()}
+                {overtimeTotal ? (
+                  <Text style={styles.total}>
+                    Total <Text style={styles.totalValue}>{String(overtimeTotal).replace('.', ',')} jam</Text>, batasnya{' '}
+                    {maxOvertimeHours(!!isOff?.(startDate))} jam pada tanggal ini.
+                  </Text>
+                ) : null}
               </View>
 
-              {/* Card 2: Uraian Tugas Lembur */}
-              <View style={styles.sectionCard}>
-                <Text style={styles.label}>
-                  Uraian Tugas Lembur <Text style={styles.requiredStar}>*</Text>
-                </Text>
-                <TextInput
-                  style={[styles.textInput, styles.textArea]}
-                  value={reason}
-                  onChangeText={setReason}
-                  multiline
-                  numberOfLines={4}
-                  placeholder="Contoh: Menyelesaikan revisi comment sheet piping / pengawasan cor plat beton..."
-                  placeholderTextColor={colors.faint}
-                  textAlignVertical="top"
-                />
+              <View>
+                <Text style={styles.label}>Pekerjaan yang akan dilakukan</Text>
+                {renderReasonInput('Contoh: Mengawasi pengecoran lantai 2')}
+                {renderError('reason')}
               </View>
             </>
           ) : leaveCategory === 'telat' ? (
             <>
-              {/* Card 1: Tanggal & Perkiraan Jam Datang */}
-              <View style={styles.sectionCard}>
-                <Text style={styles.label}>Tanggal & Perkiraan Jam Datang</Text>
+              <View style={styles.dateRow}>{renderDateField('Tanggal', 'start', startDate)}</View>
 
-                <Text style={styles.subLabel}>Tanggal Terlambat</Text>
-                <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={() => openPicker('start')}
-                  style={[styles.inputWrap, { marginBottom: 14 }]}
-                >
-                  <Feather name="calendar" size={16} color={colors.primary} style={styles.inputIcon} />
-                  <Text style={styles.dateValue}>{formatDisplayDate(startDate)}</Text>
-                  <Feather name="chevron-down" size={16} color={colors.faint} />
-                </TouchableOpacity>
-
-                <Text style={styles.subLabel}>Perkiraan Jam Sampai Kantor</Text>
+              <View>
+                <Text style={styles.label}>Perkiraan jam sampai di kantor</Text>
                 <TextInput
-                  style={[styles.otTimeInput, { maxWidth: 140 }]}
+                  style={[styles.input, styles.inputTime, error?.field === 'time' && styles.inputError]}
                   value={arrivalTime}
                   onChangeText={setArrivalTime}
                   placeholder="09:00"
-                  placeholderTextColor={colors.faint}
+                  placeholderTextColor={colors.muted}
                   keyboardType="numbers-and-punctuation"
+                  accessibilityLabel="Perkiraan jam sampai di kantor"
                 />
-
-                <View style={styles.otQuickSlotsRow}>
-                  {['08:30', '09:00', '09:30', '10:00', '11:00'].map((t) => (
-                    <TouchableOpacity
-                      key={t}
-                      onPress={() => {
-                        select();
-                        setArrivalTime(t);
-                      }}
-                      style={[styles.otQuickSlotBtn, arrivalTime === t && styles.otQuickSlotBtnActive]}
-                    >
-                      <Text
-                        style={[styles.otQuickSlotText, arrivalTime === t && styles.otQuickSlotTextActive]}
-                      >
-                        {t}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
+                {renderError('time')}
+                <View style={styles.slotRow}>
+                  {['08:30', '09:00', '09:30', '10:00', '11:00'].map((t) =>
+                    renderSlot(t, arrivalTime === t, () => setArrivalTime(t))
+                  )}
                 </View>
               </View>
 
-              {/* Card 2: Alasan Terlambat */}
-              <View style={styles.sectionCard}>
-                <Text style={styles.label}>
-                  Alasan Terlambat <Text style={styles.requiredStar}>*</Text>
-                </Text>
-
-                <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={() => {
-                    select();
-                    setTelatReasonOpen((prev) => !prev);
-                  }}
-                  style={[styles.telatSelectTrigger, telatReasonOpen && styles.telatSelectTriggerOpen]}
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: telatReasonOpen }}
-                >
-                  <Feather
-                    name="alert-circle"
-                    size={16}
-                    color={reason || telatCustomReason ? colors.primary : colors.faint}
-                  />
-                  <Text
-                    style={[
-                      styles.telatSelectText,
-                      !reason && !telatCustomReason && styles.telatSelectPlaceholder,
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {telatCustomReason
-                      ? 'Tulis sendiri...'
-                      : reason || 'Pilih alasan keterlambatan'}
-                  </Text>
-                  <Feather
-                    name={telatReasonOpen ? 'chevron-up' : 'chevron-down'}
-                    size={16}
-                    color={telatReasonOpen ? colors.primary : colors.muted}
-                  />
-                </TouchableOpacity>
-
-                {telatReasonOpen && (
-                  <View style={styles.telatDropdown}>
-                    {TELAT_REASON_OPTIONS.map((option) => {
-                      const selected = !telatCustomReason && reason === option;
-                      return (
-                        <TouchableOpacity
-                          key={option}
-                          activeOpacity={0.75}
-                          onPress={() => handlePickTelatReason(option)}
-                          style={[styles.telatOption, selected && styles.telatOptionActive]}
-                        >
-                          <Text
-                            style={[
-                              styles.telatOptionText,
-                              selected && styles.telatOptionTextActive,
-                            ]}
-                          >
-                            {option}
-                          </Text>
-                          {selected && <Feather name="check" size={16} color={colors.primary} />}
-                        </TouchableOpacity>
-                      );
-                    })}
-
-                    <TouchableOpacity
-                      activeOpacity={0.75}
-                      onPress={() => handlePickTelatReason('__custom__')}
-                      style={[
-                        styles.telatOption,
-                        styles.telatOptionCustom,
-                        telatCustomReason && styles.telatOptionActive,
-                      ]}
-                    >
-                      <Feather name="edit-3" size={15} color={colors.primary} />
-                      <Text
-                        style={[
-                          styles.telatOptionText,
-                          styles.telatOptionCustomText,
-                          telatCustomReason && styles.telatOptionTextActive,
-                        ]}
-                      >
-                        Tulis sendiri...
-                      </Text>
-                      {telatCustomReason && (
-                        <Feather name="check" size={16} color={colors.primary} />
-                      )}
-                    </TouchableOpacity>
-                  </View>
-                )}
-
-                {telatCustomReason && (
-                  <TextInput
-                    style={[styles.textInput, styles.textArea, { marginTop: 10 }]}
-                    value={reason}
-                    onChangeText={setReason}
-                    multiline
-                    numberOfLines={3}
-                    placeholder="Contoh: Ban motor bocor di jalan, mampir tambal ban dulu..."
-                    placeholderTextColor={colors.faint}
-                    textAlignVertical="top"
-                  />
-                )}
+              <View accessibilityRole="radiogroup">
+                <Text style={styles.label}>Alasan telat</Text>
+                <View style={styles.choiceCol}>
+                  {TELAT_REASON_OPTIONS.map((option) =>
+                    renderChoice(option, !telatCustomReason && reason === option, () => handlePickTelatReason(option))
+                  )}
+                  {renderChoice('Alasan lain', telatCustomReason, () => handlePickTelatReason('__custom__'))}
+                  {telatCustomReason && renderReasonInput('Tulis alasan Anda')}
+                </View>
+                {renderError('reason')}
               </View>
 
-              {/* Card 3: Bukti Pendukung (Opsional) */}
-              <View style={styles.sectionCard}>
-                <Text style={styles.label}>
-                  Bukti Pendukung <Text style={styles.optionalText}>(Opsional)</Text>
-                </Text>
-                {attachedUri ? (
-                  <View style={styles.attachmentBox}>
-                    {/\.(png|jpe?g|webp|gif)$/i.test(attachedName || '') ||
-                    attachedUri.startsWith('data:image') ? (
-                      <Image source={{ uri: attachedUri }} style={styles.attachmentThumb} />
-                    ) : (
-                      <View style={styles.attachmentIconCircle}>
-                        <Feather name="file-text" size={18} color={colors.primary} />
-                      </View>
-                    )}
-                    <View style={styles.attachmentInfo}>
-                      <Text style={styles.attachmentName} numberOfLines={1}>
-                        {attachedName || 'Berkas_Terlampir'}
-                      </Text>
-                      <Text style={styles.attachmentSub}>Berkas siap diunggah</Text>
-                    </View>
-                    <TouchableOpacity
-                      onPress={() => setAttachedUri(undefined)}
-                      style={styles.removeBtn}
-                      hitSlop={12}
-                    >
-                      <Feather name="trash-2" size={18} color={colors.danger} />
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  <TouchableOpacity activeOpacity={0.7} onPress={handlePickDocument} style={styles.uploadArea}>
-                    <View style={styles.uploadIconWrap}>
-                      <Feather name="upload-cloud" size={24} color={colors.primary} />
-                    </View>
-                    <Text style={styles.uploadTitle}>Unggah Bukti (foto / surat)</Text>
-                    <Text style={styles.uploadHint}>Mendukung format JPG, PNG, atau PDF</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-
-              <View style={[styles.infoBanner, { backgroundColor: '#FEF3C7', borderColor: '#FDE68A' }]}>
-                <Feather name="clock" size={18} color="#B45309" style={{ marginRight: 10 }} />
-                <Text style={[styles.infoText, { color: '#92400E' }]}>
-                  Izin telat hanya pemberitahuan. Presensi masuk tetap bisa dilakukan. Pengajuan
-                  menunggu persetujuan Admin Cabang.
-                </Text>
-              </View>
+              {renderAttachment('Bukti pendukung')}
             </>
           ) : (
             <>
-              {/* Card 1: Durasi Pengajuan (Penuh vs Setengah Hari) */}
-              <View style={styles.sectionCard}>
-                <Text style={styles.label}>{leaveCategory === 'sakit' ? 'Durasi Sakit' : 'Durasi Izin'}</Text>
-                {leaveCategory === 'izin' && leaveQuota != null && (
-                  <Text style={styles.quotaText}>
-                    {'Sisa cuti tahun ini: ' + Math.max(0, leaveQuota - leaveUsed) + ' dari ' + leaveQuota + ' hari'}
-                  </Text>
-                )}
-                <View style={styles.durationRow}>
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => {
-                      select();
-                      setDurationMode('full');
-                    }}
-                    style={[
-                      styles.durationBtn,
-                      durationMode === 'full' && styles.durationBtnActive,
-                    ]}
-                  >
-                    <Feather
-                      name="calendar"
-                      size={15}
-                      color={durationMode === 'full' ? colors.primary : colors.muted}
-                    />
-                    <Text
-                      style={[
-                        styles.durationBtnText,
-                        durationMode === 'full' && styles.durationBtnTextActive,
-                      ]}
-                    >
-                      Seharian Penuh
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => {
-                      select();
-                      setDurationMode('half');
-                      setEndDate(startDate);
-                    }}
-                    style={[
-                      styles.durationBtn,
-                      durationMode === 'half' && styles.durationBtnActive,
-                    ]}
-                  >
-                    <Feather
-                      name="clock"
-                      size={15}
-                      color={durationMode === 'half' ? colors.primary : colors.muted}
-                    />
-                    <Text
-                      style={[
-                        styles.durationBtnText,
-                        durationMode === 'half' && styles.durationBtnTextActive,
-                      ]}
-                    >
-                      Setengah Hari
-                    </Text>
-                  </TouchableOpacity>
+              <View accessibilityRole="radiogroup">
+                <Text style={styles.label}>Berapa lama?</Text>
+                <View style={styles.choiceCol}>
+                  {renderChoice('Seharian penuh', durationMode === 'full', () => {
+                    select();
+                    setDurationMode('full');
+                  })}
+                  {renderChoice('Setengah hari', durationMode === 'half', () => {
+                    select();
+                    setDurationMode('half');
+                    setEndDate(startDate);
+                  })}
                 </View>
-
-                {durationMode === 'half' && (
-                  <View style={styles.halfDayBox}>
-                    <Text style={styles.subLabel}>Pilih Sesi Setengah Hari</Text>
-                    <View style={styles.sessionPillsRow}>
-                      <TouchableOpacity
-                        activeOpacity={0.8}
-                        onPress={() => {
-                          select();
-                          setHalfDaySession('pagi');
-                        }}
-                        style={[
-                          styles.sessionPill,
-                          halfDaySession === 'pagi' && styles.sessionPillActive,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.sessionPillText,
-                            halfDaySession === 'pagi' && styles.sessionPillTextActive,
-                          ]}
-                        >
-                          Pagi (Izin pagi, masuk siang)
-                        </Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        activeOpacity={0.8}
-                        onPress={() => {
-                          select();
-                          setHalfDaySession('siang');
-                        }}
-                        style={[
-                          styles.sessionPill,
-                          halfDaySession === 'siang' && styles.sessionPillActive,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.sessionPillText,
-                            halfDaySession === 'siang' && styles.sessionPillTextActive,
-                          ]}
-                        >
-                          Siang (Masuk pagi, izin siang)
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                    <Text style={styles.halfDayNote}>
-                      Setelah disetujui, tombol presensi tetap dibuka untuk sesi kerja yang Anda hadiri.
-                    </Text>
-                  </View>
-                )}
               </View>
 
-              {/* Card 2: Periode Tanggal */}
-              <View style={styles.sectionCard}>
-                <Text style={styles.label}>{durationMode === 'half' ? 'Tanggal Izin' : 'Periode Tanggal'}</Text>
-                {durationMode === 'half' ? (
-                  <View>
-                    <Text style={styles.subLabel}>Hari & Tanggal</Text>
-                    <TouchableOpacity
-                      activeOpacity={0.8}
-                      onPress={() => openPicker('start')}
-                      style={styles.inputWrap}
-                    >
-                      <Feather name="calendar" size={16} color={colors.primary} style={styles.inputIcon} />
-                      <Text style={styles.dateValue}>{formatDisplayDate(startDate)}</Text>
-                      <Feather name="chevron-down" size={16} color={colors.faint} />
-                    </TouchableOpacity>
+              {durationMode === 'half' && (
+                <View accessibilityRole="radiogroup">
+                  <Text style={styles.label}>Izin di bagian hari yang mana?</Text>
+                  <View style={styles.choiceCol}>
+                    {renderChoice('Izin pagi, masuk siang', halfDaySession === 'pagi', () => {
+                      select();
+                      setHalfDaySession('pagi');
+                    })}
+                    {renderChoice('Masuk pagi, izin siang', halfDaySession === 'siang', () => {
+                      select();
+                      setHalfDaySession('siang');
+                    })}
                   </View>
+                  <Text style={styles.hint}>Setelah disetujui, Anda tetap bisa absen untuk sesi kerja yang Anda hadiri.</Text>
+                </View>
+              )}
+
+              <View>
+                {durationMode === 'half' ? (
+                  <View style={styles.dateRow}>{renderDateField('Tanggal', 'start', startDate)}</View>
                 ) : (
                   <View style={styles.dateRow}>
-                    <View style={[styles.dateCol, { marginRight: 8 }]}>
-                      <Text style={styles.subLabel}>Mulai Tanggal</Text>
-                      <TouchableOpacity
-                        activeOpacity={0.8}
-                        onPress={() => openPicker('start')}
-                        style={styles.inputWrap}
-                      >
-                        <Feather name="calendar" size={16} color={colors.primary} style={styles.inputIcon} />
-                        <Text style={styles.dateValue}>{formatDisplayDate(startDate)}</Text>
-                        <Feather name="chevron-down" size={16} color={colors.faint} />
-                      </TouchableOpacity>
-                    </View>
-
-                    <View style={[styles.dateCol, { marginLeft: 8 }]}>
-                      <Text style={styles.subLabel}>Sampai Tanggal</Text>
-                      <TouchableOpacity
-                        activeOpacity={0.8}
-                        onPress={() => openPicker('end')}
-                        style={styles.inputWrap}
-                      >
-                        <Feather name="calendar" size={16} color={colors.primary} style={styles.inputIcon} />
-                        <Text style={styles.dateValue}>{formatDisplayDate(endDate)}</Text>
-                        <Feather name="chevron-down" size={16} color={colors.faint} />
-                      </TouchableOpacity>
-                    </View>
+                    {renderDateField('Mulai tanggal', 'start', startDate)}
+                    {renderDateField('Sampai tanggal', 'end', endDate)}
                   </View>
                 )}
+                {renderError('date')}
               </View>
 
-              {/* Card 3: Keterangan / Alasan */}
-              <View style={styles.sectionCard}>
-                <Text style={styles.label}>
-                  Keterangan Alasan <Text style={styles.requiredStar}>*</Text>
-                </Text>
-                <TextInput
-                  style={[styles.textInput, styles.textArea]}
-                  value={reason}
-                  onChangeText={setReason}
-                  multiline
-                  numberOfLines={4}
-                  placeholder={
-                    leaveCategory === 'sakit'
-                      ? 'Contoh: Demam tinggi dan flu, disarankan istirahat oleh dokter...'
-                      : 'Contoh: Keperluan keluarga mendesak di luar kota...'
-                  }
-                  placeholderTextColor={colors.faint}
-                  textAlignVertical="top"
-                />
-              </View>
-
-              {/* Card 4: Berkas / Surat Dokter */}
-              <View style={styles.sectionCard}>
-                <Text style={styles.label}>
-                  {leaveCategory === 'sakit'
-                    ? 'Surat Dokter / Resep Klinik'
-                    : 'Surat Bukti / Berkas Pendukung'}{' '}
-                  <Text style={styles.optionalText}>(Opsional)</Text>
-                </Text>
-                {attachedUri ? (
-                  <View style={styles.attachmentBox}>
-                    {/\.(png|jpe?g|webp|gif)$/i.test(attachedName || '') ||
-                    (attachedUri.startsWith('data:image')) ? (
-                      <Image source={{ uri: attachedUri }} style={styles.attachmentThumb} />
-                    ) : (
-                      <View style={styles.attachmentIconCircle}>
-                        <Feather name="file-text" size={18} color={colors.primary} />
-                      </View>
-                    )}
-                    <View style={styles.attachmentInfo}>
-                      <Text style={styles.attachmentName} numberOfLines={1}>
-                        {attachedName || 'Berkas_Terlampir'}
-                      </Text>
-                      <Text style={styles.attachmentSub}>Berkas siap diunggah</Text>
-                    </View>
-                    <TouchableOpacity
-                      onPress={() => setAttachedUri(undefined)}
-                      style={styles.removeBtn}
-                      hitSlop={12}
-                    >
-                      <Feather name="trash-2" size={18} color={colors.danger} />
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  <TouchableOpacity
-                    activeOpacity={0.7}
-                    onPress={handlePickDocument}
-                    style={styles.uploadArea}
-                  >
-                    <View style={styles.uploadIconWrap}>
-                      <Feather name="upload-cloud" size={24} color={colors.primary} />
-                    </View>
-                    <Text style={styles.uploadTitle}>
-                      {leaveCategory === 'sakit' ? 'Unggah Surat Dokter' : 'Unggah Dokumen Pendukung'}
-                    </Text>
-                    <Text style={styles.uploadHint}>Mendukung format JPG, PNG, atau PDF</Text>
-                  </TouchableOpacity>
+              <View>
+                <Text style={styles.label}>Alasan</Text>
+                {renderReasonInput(
+                  leaveCategory === 'sakit'
+                    ? 'Contoh: Demam, disarankan dokter untuk istirahat'
+                    : 'Contoh: Ada keperluan keluarga di luar kota'
                 )}
+                {renderError('reason')}
               </View>
 
-              {/* Info Banner Khusus Izin/Sakit */}
-              <View style={styles.infoBanner}>
-                <Feather name="info" size={18} color={colors.primary} style={{ marginRight: 10 }} />
-                <Text style={styles.infoText}>
-                  Pengajuan akan dikirim ke antrean persetujuan Admin Cabang.
-                </Text>
-              </View>
+              {renderAttachment(leaveCategory === 'sakit' ? 'Surat dokter atau resep' : 'Berkas pendukung')}
             </>
           )}
 
-          {/* Action Buttons */}
-          <View style={styles.buttonContainer}>
+          <View>
             <Button
-              title={loading ? 'Mengajukan...' : leaveCategory === 'lembur' ? 'Kirim Pengajuan Lembur' : leaveCategory === 'telat' ? 'Kirim Izin Telat' : 'Kirim Pengajuan'}
-              variant="primary"
-              icon="send"
+              title={leaveCategory === 'lembur' ? 'Kirim pengajuan lembur' : leaveCategory === 'telat' ? 'Kirim izin telat' : 'Kirim pengajuan'}
               loading={loading}
               disabled={loading}
               onPress={handleSubmit}
-              style={styles.submitButton}
             />
-            <Button
-              title="Kembali ke Daftar"
-              variant="outline"
-              icon="arrow-left"
-              disabled={loading}
-              onPress={onBack}
-              style={styles.backActionButton}
-            />
+            <Text style={[styles.hint, { textAlign: 'center' }]}>
+              {leaveCategory === 'telat'
+                ? 'Menunggu persetujuan admin cabang. Anda tetap bisa absen masuk.'
+                : 'Pengajuan akan menunggu persetujuan admin cabang.'}
+            </Text>
           </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </Card>
+      </ScrollView>
+
       <Modal
         visible={pickerFor !== null}
         onClose={() => setPickerFor(null)}
-        title={pickerFor === 'start' ? 'Pilih Tanggal Mulai' : 'Pilih Tanggal Selesai'}
+        title={
+          leaveCategory === 'lembur' || leaveCategory === 'telat' || durationMode === 'half'
+            ? 'Pilih tanggal'
+            : pickerFor === 'start'
+            ? 'Pilih tanggal mulai'
+            : 'Pilih tanggal selesai'
+        }
       >
-        {/* Navigasi bulan */}
         <View style={styles.calNav}>
           <TouchableOpacity
             activeOpacity={0.7}
-            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Bulan sebelumnya"
             onPress={() => {
               select();
               const d = new Date(pickerYear, pickerMonth - 1, 1);
@@ -883,14 +569,15 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
             }}
             style={styles.calNavBtn}
           >
-            <Feather name="chevron-left" size={18} color={colors.ink} />
+            <Feather name="chevron-left" size={22} color={colors.ink} />
           </TouchableOpacity>
           <Text style={styles.calNavTitle}>
             {CAL_MONTH_NAMES[pickerMonth]} {pickerYear}
           </Text>
           <TouchableOpacity
             activeOpacity={0.7}
-            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Bulan berikutnya"
             onPress={() => {
               select();
               const d = new Date(pickerYear, pickerMonth + 1, 1);
@@ -899,28 +586,14 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
             }}
             style={styles.calNavBtn}
           >
-            <Feather name="chevron-right" size={18} color={colors.ink} />
+            <Feather name="chevron-right" size={22} color={colors.ink} />
           </TouchableOpacity>
         </View>
 
-        {/* Nama hari */}
-        <View style={styles.calWeekRow}>
-          {['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'].map((lbl, idx) => (
-            <View key={lbl} style={styles.calWeekCell}>
-              <Text
-                style={[
-                  styles.calWeekText,
-                  (idx === 0 || idx === 6) && { color: colors.izin },
-                ]}
-              >
-                {lbl}
-              </Text>
-            </View>
-          ))}
-        </View>
-
-        {/* Grid tanggal */}
         <View style={styles.calGrid}>
+          {['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'].map((lbl, idx) => (
+            <Text key={lbl} style={[styles.calWeekText, (idx === 0 || idx === 6) && { color: colors.dangerInk }]}>{lbl}</Text>
+          ))}
           {(() => {
             const firstDay = new Date(pickerYear, pickerMonth, 1).getDay();
             const daysInMonth = new Date(pickerYear, pickerMonth + 1, 0).getDate();
@@ -941,19 +614,12 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
                   <TouchableOpacity
                     activeOpacity={0.75}
                     onPress={() => handlePickDay(day)}
-                    style={[
-                      styles.calDay,
-                      isActive && styles.calDayActive,
-                      !isActive && isWeekend && styles.calDayWeekend,
-                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={formatDisplayDate(key)}
+                    accessibilityState={{ selected: isActive }}
+                    style={[styles.calDay, key === today && styles.calDayToday, isActive && styles.calDayActive]}
                   >
-                    <Text
-                      style={[
-                        styles.calDayText,
-                        isActive && styles.calDayTextActive,
-                        !isActive && isWeekend && styles.calDayTextWeekend,
-                      ]}
-                    >
+                    <Text style={[styles.calDayText, isWeekend && { color: colors.dangerInk }, isActive && styles.calDayTextActive]}>
                       {day}
                     </Text>
                   </TouchableOpacity>
@@ -962,609 +628,100 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
             });
           })()}
         </View>
-
-        <Text style={styles.calHint}>
-          Terpilih: {formatDisplayDate(pickerFor === 'start' ? startDate : endDate)}
-        </Text>
       </Modal>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  quotaText: { fontSize: fontSize.xs, fontWeight: '700', color: colors.primaryDark, marginBottom: 8 },
-  safeArea: {
-    flex: 1,
-    backgroundColor: colors.background,
+  page: { flex: 1, backgroundColor: colors.background },
+  scrollContent: { padding: spacing.lg, paddingBottom: 40, maxWidth: 560, width: '100%', alignSelf: 'center' },
+  beside: { maxWidth: undefined, paddingHorizontal: 0, paddingTop: 40 },
+  back: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, minHeight: 44 },
+  backText: { fontSize: fontSize.sm, fontWeight: '500', color: colors.primaryDark },
+  title: { fontSize: fontSize.xxl, fontWeight: '600', color: colors.ink },
+  subtitle: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted, marginTop: 2 },
+  form: { marginTop: spacing.md, gap: spacing.xl },
+
+  label: { fontSize: fontSize.sm, fontWeight: '500', color: colors.ink, marginBottom: spacing.xs },
+  hint: { fontSize: fontSize.xs, lineHeight: 19, color: colors.muted, marginTop: spacing.xs },
+  error: { fontSize: fontSize.sm, lineHeight: 22, fontWeight: '500', color: colors.dangerInk, marginTop: spacing.xs },
+  input: {
+    minHeight: touch.inputMinHeight,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.muted,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: fontSize.md,
+    color: colors.ink,
   },
-  flex: {
-    flex: 1,
+  inputTime: { width: '100%', fontVariant: ['tabular-nums'] },
+  inputError: { borderColor: colors.danger },
+  textArea: { minHeight: 104 },
+
+  dateRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  dateCol: { flexGrow: 1, flexBasis: 130, minWidth: 0 },
+  dateButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: touch.inputMinHeight,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.md,
+    paddingHorizontal: 12,
   },
-  topBar: {
+  dateValue: { flex: 1, fontSize: fontSize.md, color: colors.ink, fontVariant: ['tabular-nums'] },
+
+  choiceCol: { gap: 8 },
+  choice: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingVertical: 14,
+    gap: spacing.sm,
+    minHeight: touch.buttonMinHeight,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
     backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
   },
-  backButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: colors.surfaceSoft,
+  choiceOn: { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+  choiceText: { flex: 1, fontSize: fontSize.md, color: colors.ink },
+  choiceTextOn: { color: colors.primaryDark, fontWeight: '600' },
+
+  slotRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: spacing.sm },
+  slot: {
+    flexGrow: 1,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  topBarTextWrap: {
-    alignItems: 'center',
-  },
-  topBarTitle: {
-    fontSize: fontSize.md,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  topBarSubtitle: {
-    fontSize: fontSize.xs,
-    color: colors.muted,
-    marginTop: 2,
-  },
-  scrollContent: {
-    padding: spacing.md,
-    paddingBottom: 40,
-    maxWidth: 500,
-    width: '100%',
-    alignSelf: 'center',
-  },
-  sectionCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    shadowColor: colors.ink,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  label: {
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: colors.ink,
-    marginBottom: 10,
-  },
-  subLabel: {
-    fontSize: fontSize.xs,
-    fontWeight: '600',
-    color: colors.muted,
-    marginBottom: 6,
-  },
-  requiredStar: {
-    color: colors.danger,
-  },
-  optionalText: {
-    fontSize: fontSize.xs,
-    fontWeight: '500',
-    color: colors.muted,
-  },
-  typeRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  typeTab: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 12,
     paddingHorizontal: 6,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: colors.border,
   },
-  typeTabSakitActive: {
-    backgroundColor: colors.izinSoft,
-    borderColor: colors.izin,
-  },
-  typeTabIzinActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primary,
-  },
-  typeTabLemburActive: {
-    backgroundColor: '#FFFBEB',
-    borderColor: '#D97706',
-  },
-  typeIconWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: colors.surfaceSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 6,
-  },
-  typeIconWrapActive: {
-    backgroundColor: colors.izin,
-  },
-  typeIconWrapLemburActive: {
-    backgroundColor: '#D97706',
-  },
-  typeTabText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  typeTabTextActive: {
-    color: colors.ink,
-  },
-  typeTabLemburTextActive: {
-    color: '#92400E',
-    fontWeight: '800',
-  },
-  typeTabSub: {
-    fontSize: 10,
-    color: colors.muted,
-    marginTop: 2,
-    textAlign: 'center',
-  },
-  typeTabSubActive: {
-    color: colors.ink,
-    fontWeight: '600',
-  },
-  typeTabLemburSubActive: {
-    color: '#B45309',
-    fontWeight: '600',
-  },
+  slotText: { fontSize: fontSize.sm, color: colors.ink, fontVariant: ['tabular-nums'] },
+  total: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted, marginTop: spacing.sm },
+  totalValue: { fontWeight: '700', color: colors.ink, fontVariant: ['tabular-nums'] },
 
-  // Overtime Form Styles
-  otChip: {
-    backgroundColor: colors.surfaceSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginRight: 8,
-    minWidth: 110,
-  },
-  otChipActive: {
-    backgroundColor: '#D97706',
-    borderColor: '#D97706',
-  },
-  otChipCode: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: colors.ink,
-  },
-  otChipName: {
-    fontSize: 10,
-    color: colors.muted,
-    marginTop: 2,
-  },
-  otChipTextActive: {
-    color: '#FFFFFF',
-  },
-  otTimeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  otTimeLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.muted,
-    marginBottom: 4,
-  },
-  otTimeInput: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 13,
-    color: colors.ink,
-    textAlign: 'center',
-    fontWeight: '600',
-  },
-  otQuickSlotsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 8,
-  },
-  otQuickSlotBtn: {
-    backgroundColor: colors.surfaceSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: radius.sm,
-  },
-  otQuickSlotBtnActive: {
-    backgroundColor: '#FEF3C7',
-    borderColor: '#D97706',
-  },
-  otQuickSlotText: {
-    fontSize: 11,
-    color: colors.muted,
-    fontWeight: '600',
-  },
-  otQuickSlotTextActive: {
-    color: '#B45309',
-    fontWeight: '700',
-  },
-  telatSelectTrigger: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F8FBFE',
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    minHeight: 50,
-    gap: 8,
-  },
-  telatSelectTriggerOpen: {
-    borderColor: colors.primary,
-  },
-  telatSelectText: {
-    flex: 1,
-    fontSize: fontSize.sm,
-    fontWeight: '600',
-    color: colors.ink,
-  },
-  telatSelectPlaceholder: {
-    color: colors.faint,
-    fontWeight: '500',
-  },
-  telatDropdown: {
-    marginTop: 8,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.md,
-    overflow: 'hidden',
-  },
-  telatOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderMuted,
-  },
-  telatOptionActive: {
-    backgroundColor: colors.primarySoft,
-  },
-  telatOptionText: {
-    flex: 1,
-    fontSize: fontSize.sm,
-    color: colors.ink,
-    fontWeight: '500',
-  },
-  telatOptionTextActive: {
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
-  telatOptionCustom: {
-    borderBottomWidth: 0,
-    backgroundColor: colors.background,
-  },
-  telatOptionCustomText: {
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
-  otEstimateBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FEF3C7',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    borderRadius: radius.sm,
-    padding: 8,
-    marginTop: 4,
-  },
-  otEstimateText: {
-    fontSize: 11,
-    color: '#92400E',
-    fontWeight: '600',
-  },
-  durationRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 8,
-  },
-  durationBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 11,
-    paddingHorizontal: 12,
-    borderRadius: radius.md,
-    backgroundColor: '#F8FBFE',
-    borderWidth: 1.5,
-    borderColor: colors.border,
-  },
-  durationBtnActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primary,
-  },
-  durationBtnText: {
-    fontSize: fontSize.sm,
-    fontWeight: '600',
-    color: colors.muted,
-  },
-  durationBtnTextActive: {
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
-  halfDayBox: {
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  sessionPillsRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 6,
-  },
-  sessionPill: {
-    flex: 1,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surfaceSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-  },
-  sessionPillActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primary,
-  },
-  sessionPillText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.muted,
-    textAlign: 'center',
-  },
-  sessionPillTextActive: {
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
-  halfDayNote: {
-    fontSize: 11,
-    color: colors.muted,
-    fontStyle: 'italic',
-    marginTop: 4,
-  },
-  dateRow: {
-    flexDirection: 'row',
-  },
-  dateCol: {
-    flex: 1,
-  },
-  inputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F8FBFE',
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    minHeight: 50,
-    gap: 4,
-  },
-  dateValue: {
-    flex: 1,
-    fontSize: fontSize.sm,
-    fontWeight: '600',
-    color: colors.ink,
-  },
-  inputIcon: {
-    marginRight: 8,
-  },
-  textInput: {
-    flex: 1,
-    backgroundColor: '#F8FBFE',
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: fontSize.sm,
-    color: colors.ink,
-    minHeight: 50,
-    ...(Platform.OS === 'web' ? ({ outlineStyle: 'none', outlineWidth: 0 } as any) : {}),
-  },
-  textArea: {
-    minHeight: 100,
-    paddingTop: 12,
-  },
-  attachmentBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1.5,
-    borderColor: colors.primary,
-    borderRadius: radius.md,
-    padding: 12,
-  },
-  attachmentIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-  },
-  attachmentThumb: {
-    width: 52,
-    height: 52,
-    borderRadius: 10,
-    marginRight: 10,
-    backgroundColor: '#FFFFFF',
-  },
-  attachmentInfo: {
-    flex: 1,
-  },
-  attachmentName: {
-    fontSize: fontSize.sm,
-    color: colors.ink,
-    fontWeight: '700',
-  },
-  attachmentSub: {
-    fontSize: fontSize.xs,
-    color: colors.muted,
-    marginTop: 2,
-  },
-  removeBtn: {
-    padding: 8,
-  },
-  uploadArea: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: colors.borderStrong,
-    backgroundColor: '#F8FBFE',
-    borderRadius: radius.md,
-    paddingVertical: 22,
-    paddingHorizontal: 16,
-  },
-  uploadIconWrap: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 8,
-  },
-  uploadTitle: {
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  uploadHint: {
-    fontSize: fontSize.xs,
-    color: colors.muted,
-    marginTop: 4,
-  },
-  infoBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surfaceSoft,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    marginBottom: spacing.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  infoText: {
-    flex: 1,
-    fontSize: fontSize.xs,
-    color: colors.muted,
-    lineHeight: 18,
-    fontWeight: '500',
-  },
-  buttonContainer: {
-    gap: 10,
-  },
-  submitButton: {
-    backgroundColor: colors.izin,
-    borderColor: colors.izin,
-  },
-  backActionButton: {
-    borderColor: colors.borderStrong,
-  },
-  calNav: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.sm,
-  },
-  calNavBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: colors.surfaceSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  calNavTitle: {
-    fontSize: fontSize.md,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  calWeekRow: {
-    flexDirection: 'row',
-    marginBottom: 6,
-  },
-  calWeekCell: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 6,
-  },
-  calWeekText: {
-    fontSize: fontSize.xs,
-    fontWeight: '700',
-    color: colors.muted,
-  },
-  calGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-  },
-  calCell: {
-    width: '14.28%',
-    aspectRatio: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 3,
-  },
-  calDay: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surfaceSoft,
-  },
-  calDayActive: {
-    backgroundColor: colors.primary,
-  },
-  calDayWeekend: {
-    backgroundColor: colors.izinSoft,
-  },
-  calDayText: {
-    fontSize: fontSize.sm,
-    fontWeight: '600',
-    color: colors.ink,
-  },
-  calDayTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  calDayTextWeekend: {
-    color: colors.izin,
-  },
-  calHint: {
-    fontSize: fontSize.xs,
-    color: colors.muted,
-    fontWeight: '600',
-    textAlign: 'center',
-    marginTop: spacing.md,
-  },
+  attachedRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 52 },
+  attachedThumb: { width: 52, height: 52, borderRadius: radius.sm },
+  attachedName: { flex: 1, fontSize: fontSize.sm, color: colors.ink },
+
+  calNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.xs },
+  calNavBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  calNavTitle: { fontSize: fontSize.md, fontWeight: '600', color: colors.ink },
+  calGrid: { flexDirection: 'row', flexWrap: 'wrap' },
+  calWeekText: { width: '14.28%', textAlign: 'center', paddingVertical: 6, fontSize: fontSize.xs, fontWeight: '500', color: colors.muted },
+  calCell: { width: '14.28%', height: 48, padding: 1 },
+  calDay: { flex: 1, borderRadius: radius.sm, borderWidth: 1, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+  calDayToday: { borderColor: colors.primary },
+  calDayActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  calDayText: { fontSize: fontSize.md, color: colors.ink, fontVariant: ['tabular-nums'] },
+  calDayTextActive: { color: '#FFFFFF', fontWeight: '600' },
 });

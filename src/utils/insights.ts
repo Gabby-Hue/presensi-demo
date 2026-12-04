@@ -140,3 +140,32 @@ export function buildInsights(
       }),
   };
 }
+
+/** Tanggal 1, `back` bulan sebelum bulan dari `date` (YYYY-MM-DD). */
+export function monthStart(date: string, back: number): string {
+  return new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1 - back, 1)).toISOString().slice(0, 10);
+}
+
+/** Jumlah harian menjadi bulanan. Bulan kosong di awal (belum memakai aplikasi) dibuang; bulan terakhir selalu ada. */
+export function sumByMonth(days: DayPoint[]) {
+  const by = new Map<string, Omit<DayPoint, 'date'> & { month: string }>();
+  for (const d of days) {
+    const month = d.date.slice(0, 7);
+    const m = by.get(month) || { month, tepat: 0, telat: 0, izin: 0, alpha: 0 };
+    m.tepat += d.tepat;
+    m.telat += d.telat;
+    m.izin += d.izin;
+    m.alpha += d.alpha;
+    by.set(month, m);
+  }
+  const list = [...by.values()];
+  const first = list.findIndex((m) => m.tepat + m.telat + m.izin + m.alpha > 0);
+  return list.slice(first);
+}
+
+/** Beri warna sesuai urutan; kelompok yang melebihi jumlah warna digabung menjadi "Lainnya". */
+export function foldParts(items: Array<{ key: string; label: string; value: number }>, palette: readonly string[], otherColor: string) {
+  const own = items.slice(0, palette.length).map((x, i) => ({ ...x, color: palette[i] }));
+  const rest = items.slice(palette.length);
+  return rest.length ? [...own, { key: '_other', label: `Lainnya (${rest.length})`, value: rest.reduce((n, x) => n + x.value, 0), color: otherColor }] : own;
+}

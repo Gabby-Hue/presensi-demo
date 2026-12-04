@@ -1,15 +1,15 @@
-// PresensiPro UI · Modern Shadcn Bottom Sheet Modal
-// Clean hairline border, soft overlay backdrop, accessible close button.
+// Lembar dari bawah layar untuk rincian dan formulir.
 
 import React from 'react';
 import {
+  KeyboardAvoidingView,
   Modal as RNModal,
   ScrollView,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Text } from './Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, neoShadow, radius, spacing } from '../../theme';
@@ -25,9 +25,8 @@ interface ModalProps {
 export const Modal: React.FC<ModalProps> = ({ visible, onClose, title, children }) => {
   return (
     <RNModal visible={visible} animationType="slide" transparent={true} onRequestClose={onClose}>
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView behavior="padding" style={styles.overlay}>
         <SafeAreaView style={[styles.sheet, neoShadow.lg]}>
-          <View style={styles.handle} />
           <View style={styles.header}>
             <Text style={styles.title}>{title}</Text>
             <TouchableOpacity
@@ -36,9 +35,10 @@ export const Modal: React.FC<ModalProps> = ({ visible, onClose, title, children 
                 onClose();
               }}
               style={styles.closeBtn}
-              hitSlop={12}
+              accessibilityRole="button"
+              accessibilityLabel="Tutup"
             >
-              <Feather name="x" size={20} color={colors.ink} />
+              <Feather name="x" size={22} color={colors.ink} />
             </TouchableOpacity>
           </View>
           {/* Isi panjang bisa di-scroll; tinggi sheet dibatasi maxHeight 90% */}
@@ -46,12 +46,12 @@ export const Modal: React.FC<ModalProps> = ({ visible, onClose, title, children 
             style={styles.body}
             contentContainerStyle={styles.bodyContent}
             keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator
+            showsVerticalScrollIndicator={false}
           >
             {children}
           </ScrollView>
         </SafeAreaView>
-      </View>
+      </KeyboardAvoidingView>
     </RNModal>
   );
 };
@@ -59,31 +59,21 @@ export const Modal: React.FC<ModalProps> = ({ visible, onClose, title, children 
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     justifyContent: 'flex-end',
   },
   sheet: {
     backgroundColor: colors.surface,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.border,
     maxHeight: '90%',
-    minHeight: '40%',
+    minHeight: '30%',
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
     paddingBottom: spacing.xl,
-    maxWidth: 540,
+    maxWidth: 600,
     width: '100%',
     alignSelf: 'center',
-  },
-  handle: {
-    width: 44,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.borderStrong,
-    alignSelf: 'center',
-    marginBottom: spacing.sm,
   },
   header: {
     flexDirection: 'row',
@@ -95,24 +85,26 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: fontSize.lg,
-    fontWeight: '700',
+    fontWeight: '600',
     color: colors.ink,
     flex: 1,
-    letterSpacing: -0.2,
   },
   closeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: colors.surfaceSoft,
+    borderRadius: radius.md,
+    width: 44,
+    height: 44,
+    marginRight: -10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   body: {
-    marginTop: spacing.md,
+    marginTop: spacing.sm,
+    marginHorizontal: -6, // ruang garis fokus, supaya tidak terpotong daftar gulir
     flexShrink: 1,
   },
   bodyContent: {
+    paddingHorizontal: 6,
+    paddingTop: 6,
     paddingBottom: spacing.sm,
   },
 });

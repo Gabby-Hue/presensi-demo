@@ -1,24 +1,15 @@
-// PresensiPro UI · Modern Shadcn Login Screen
-// Clean surfaces, subtle hairline borders, refined typography.
-
-import React, { useState } from 'react';
-import {
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+// Halaman masuk: jam yang sama dengan beranda, lalu dua isian.
+import React, { useEffect, useState } from 'react';
+import { Image, ScrollView, StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
+import { Text, TextInput } from '../ui/Text';
+import { PasswordInput } from '../ui/PasswordInput';
 import { AttendanceService } from '../../services/attendanceService';
 import { UserProfile } from '../../types/attendance';
 import { Button } from '../ui/Button';
-import { colors, fontSize, neoShadow, radius, spacing, touch } from '../../theme';
+import { colors, fontSize, radius, spacing, touch } from '../../theme';
+import { zoneName } from '../../utils/rail';
 import { isSupabaseConfigured } from '../../lib/supabase';
 
 interface LoginScreenProps {
@@ -28,10 +19,16 @@ interface LoginScreenProps {
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [focusedField, setFocusedField] = useState<'email' | 'password' | null>(null);
+  const [now, setNow] = useState(new Date());
+  const zone = zoneName();
+  const isWide = useWindowDimensions().width >= 900;
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 10000);
+    return () => clearInterval(timer);
+  }, []);
 
   const handleLogin = async () => {
     setErrorMessage(null);
@@ -54,299 +51,122 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom', 'left', 'right']}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.flex}
+    <SafeAreaView style={styles.safe} edges={['top', 'bottom', 'left', 'right']}>
+      <ScrollView
+        style={styles.page}
+        contentContainerStyle={[styles.content, isWide && styles.contentWide]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
-        <ScrollView
-          contentContainerStyle={styles.scroll}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
+        <View style={[styles.today, isWide && styles.todayWide]}>
           <View style={styles.brand}>
-            <Image
-              source={require('../../../assets/logo-cakra.png')}
-              style={styles.logo}
-              resizeMode="contain"
-            />
-            <Text style={styles.title}>PresensiPro</Text>
-            <Text style={styles.subtitle}>Portal Presensi Karyawan</Text>
+            <View style={styles.logoPlate}>
+              <Image source={require('../../../assets/logo-cakra.png')} style={styles.logo} resizeMode="contain" />
+            </View>
+            <Text style={styles.brandName}>PresensiPro</Text>
           </View>
+          <View>
+            <Text style={[styles.clock, isWide && styles.clockWide]}>
+              {String(now.getHours()).padStart(2, '0')}:{String(now.getMinutes()).padStart(2, '0')}
+            </Text>
+            <Text style={styles.date}>
+              {now.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}{zone ? `, ${zone}` : ''}
+            </Text>
+          </View>
+        </View>
 
-          <View style={[styles.card, neoShadow.sm]}>
-            <Text style={styles.cardTitle}>Masuk Akun</Text>
-            <Text style={styles.cardHint}>Gunakan email dan kata sandi resmi dari kantor.</Text>
+        <View style={[styles.formSide, isWide && styles.formSideWide]}>
+          <View style={styles.form}>
+            <Text style={styles.title} accessibilityRole="header">Masuk untuk absen</Text>
+            <Text style={styles.hint}>Pakai email dan kata sandi dari kantor.</Text>
 
             {!isSupabaseConfigured && (
-              <View style={[styles.errorBox, { backgroundColor: '#FEF3C7', borderColor: '#FDE68A', marginBottom: spacing.md }]}>
-                <Feather name="info" size={16} color="#D97706" />
-                <Text style={[styles.errorText, { color: '#92400E', flex: 1 }]}>
-                  Koneksi Supabase belum diatur di Vercel. Masukkan EXPO_PUBLIC_SUPABASE_URL & ANON_KEY di Environment Variables Vercel.
-                </Text>
-              </View>
+              <Text style={[styles.notice, { backgroundColor: colors.warningSoft, color: colors.ink }]}>
+                Koneksi Supabase belum diatur. Isi EXPO_PUBLIC_SUPABASE_URL dan EXPO_PUBLIC_SUPABASE_ANON_KEY di Environment Variables Vercel.
+              </Text>
             )}
 
             {errorMessage && (
-              <View style={styles.errorBox}>
-                <Feather name="alert-circle" size={16} color={colors.danger} />
-                <Text style={styles.errorText}>{errorMessage}</Text>
-              </View>
+              <Text style={styles.notice} accessibilityRole="alert" accessibilityLiveRegion="polite">
+                {errorMessage}
+              </Text>
             )}
 
-            <View style={styles.field}>
-              <Text style={styles.label}>Email</Text>
-              <View style={[styles.inputRow, focusedField === 'email' && styles.inputRowFocused]}>
-                <Feather
-                  name="mail"
-                  size={16}
-                  color={focusedField === 'email' ? colors.primary : colors.faint}
-                  style={styles.inputIcon}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="nama@kantor.com"
-                  placeholderTextColor={colors.faint}
-                  value={email}
-                  onChangeText={setEmail}
-                  autoCapitalize="none"
-                  keyboardType="email-address"
-                  autoComplete="email"
-                  returnKeyType="next"
-                  onFocus={() => setFocusedField('email')}
-                  onBlur={() => setFocusedField(null)}
-                />
-              </View>
-            </View>
-
-            <View style={styles.field}>
-              <Text style={styles.label}>Kata sandi</Text>
-              <View style={[styles.inputRow, focusedField === 'password' && styles.inputRowFocused]}>
-                <Feather
-                  name="lock"
-                  size={16}
-                  color={focusedField === 'password' ? colors.primary : colors.faint}
-                  style={styles.inputIcon}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Kata sandi"
-                  placeholderTextColor={colors.faint}
-                  value={password}
-                  onChangeText={setPassword}
-                  secureTextEntry={!showPassword}
-                  autoComplete="password"
-                  returnKeyType="done"
-                  onSubmitEditing={handleLogin}
-                  onFocus={() => setFocusedField('password')}
-                  onBlur={() => setFocusedField(null)}
-                />
-                <TouchableOpacity
-                  onPress={() => setShowPassword((v) => !v)}
-                  style={styles.eyeBtn}
-                  hitSlop={12}
-                >
-                  <Feather name={showPassword ? 'eye-off' : 'eye'} size={16} color={colors.muted} />
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            <Button
-              title={loading ? 'Sedang masuk...' : 'Masuk'}
-              icon="log-in"
-              loading={loading}
-              onPress={handleLogin}
-              style={styles.loginBtn}
+            <Text style={styles.label}>Email</Text>
+            <TextInput
+              style={styles.input}
+              accessibilityLabel="Email"
+              value={email}
+              onChangeText={setEmail}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="email-address"
+              autoComplete="email"
+              returnKeyType="next"
+              onSubmitEditing={handleLogin}
             />
 
-            <Text style={styles.help}>
-              Lupa kata sandi atau belum punya akun?{'\n'}Hubungi tim admin kantor.
-            </Text>
+            <Text style={styles.label}>Kata sandi</Text>
+            <PasswordInput
+              style={{ fontSize: fontSize.md }}
+              accessibilityLabel="Kata sandi"
+              value={password}
+              onChangeText={setPassword}
+              autoComplete="password"
+              returnKeyType="done"
+              onSubmitEditing={handleLogin}
+            />
+
+            <Button title="Masuk" loading={loading} onPress={handleLogin} style={styles.submit} />
+
+            <Text style={styles.help}>Lupa kata sandi atau belum punya akun? Hubungi admin kantor Anda.</Text>
           </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  flex: {
-    flex: 1,
-  },
-  scroll: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    width: '100%',
-    maxWidth: 420,
-    alignSelf: 'center',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.xl,
-  },
-  brand: {
-    alignItems: 'center',
-    marginBottom: spacing.lg,
-  },
-  logo: {
-    width: 64,
-    height: 64,
-    marginBottom: spacing.xs,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: colors.ink,
-    textAlign: 'center',
-    letterSpacing: -0.3,
-  },
-  subtitle: {
-    fontSize: fontSize.xs,
-    color: colors.muted,
-    marginTop: 2,
-    textAlign: 'center',
-    fontWeight: '500',
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.xl,
-    padding: spacing.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  cardTitle: {
-    fontSize: fontSize.md,
-    fontWeight: '700',
-    color: colors.ink,
-    textAlign: 'center',
-    letterSpacing: -0.2,
-  },
-  cardHint: {
-    fontSize: fontSize.xs,
-    color: colors.muted,
-    marginTop: 3,
-    marginBottom: spacing.md,
-    lineHeight: 18,
-    textAlign: 'center',
-    fontWeight: '500',
-  },
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.dangerSoft,
-    borderWidth: 1,
-    borderColor: colors.izinBorder,
-    borderRadius: radius.sm,
-    paddingVertical: spacing.xs,
-    paddingHorizontal: spacing.sm,
-    marginBottom: spacing.md,
-    gap: 8,
-  },
-  errorText: {
-    flex: 1,
-    fontSize: fontSize.xs,
+  safe: { flex: 1, backgroundColor: colors.primary },
+  page: { flex: 1, backgroundColor: colors.surface },
+  content: { flexGrow: 1 },
+  contentWide: { flexDirection: 'row' },
+  today: { backgroundColor: colors.primary, padding: spacing.xl, paddingBottom: spacing.xxl, gap: spacing.xxl },
+  todayWide: { flex: 5, padding: 56, justifyContent: 'space-between' },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  logoPlate: { width: 44, height: 44, borderRadius: radius.md, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  logo: { width: 32, height: 32 },
+  brandName: { fontSize: fontSize.lg, fontWeight: '600', color: colors.surface },
+  clock: { fontSize: fontSize.display, lineHeight: 72, fontWeight: '700', color: colors.surface, fontVariant: ['tabular-nums'] },
+  clockWide: { fontSize: 168, lineHeight: 176, marginLeft: -8 },
+  date: { fontSize: fontSize.lg, color: colors.surface },
+  formSide: { padding: spacing.xl, paddingTop: spacing.xxl },
+  formSideWide: { flex: 4, justifyContent: 'center', padding: 56 },
+  form: { width: '100%', maxWidth: 400, alignSelf: 'center' },
+  title: { fontSize: fontSize.xxl, fontWeight: '600', color: colors.ink },
+  hint: { fontSize: fontSize.md, color: colors.muted, marginTop: 6, marginBottom: spacing.sm },
+  notice: {
+    fontSize: fontSize.sm,
+    lineHeight: 22,
     color: colors.dangerInk,
-    fontWeight: '600',
-    lineHeight: 18,
+    backgroundColor: colors.dangerSoft,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    marginTop: spacing.sm,
+    overflow: 'hidden',
   },
-  field: {
-    marginBottom: spacing.md,
-  },
-  label: {
-    fontSize: fontSize.sm,
-    fontWeight: '600',
+  label: { fontSize: fontSize.sm, fontWeight: '500', color: colors.ink, marginTop: spacing.lg, marginBottom: 8 },
+  input: {
+    minHeight: touch.inputMinHeight,
+    fontSize: fontSize.md,
     color: colors.ink,
-    marginBottom: 6,
-  },
-  inputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
+    borderColor: colors.muted,
     borderRadius: radius.md,
-    paddingHorizontal: spacing.sm,
-    minHeight: touch.inputMinHeight,
+    paddingHorizontal: 14,
   },
-  inputRowFocused: {
-    borderColor: colors.primary,
-    borderWidth: 1.5,
-  },
-  inputIcon: {
-    marginRight: spacing.xs,
-  },
-  input: {
-    flex: 1,
-    fontSize: fontSize.sm,
-    color: colors.ink,
-    paddingVertical: 10,
-    paddingLeft: spacing.xs,
-    paddingRight: spacing.xs,
-    textAlignVertical: 'center',
-    ...(Platform.OS === 'web' ? ({ outlineStyle: 'none', outlineWidth: 0 } as any) : {}),
-  },
-  eyeBtn: {
-    padding: 8,
-    marginLeft: spacing.xs,
-  },
-  loginBtn: {
-    marginTop: spacing.sm,
-  },
-  demoBox: {
-    marginTop: 20,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  demoLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.muted,
-    textAlign: 'center',
-    marginBottom: 10,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  demoRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  demoBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 9,
-    paddingHorizontal: 8,
-    borderRadius: radius.md,
-    borderWidth: 1,
-  },
-  demoBtnAdmin: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primary,
-  },
-  demoBtnAdminText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.primaryDark,
-  },
-  demoBtnEmp: {
-    backgroundColor: colors.surfaceSoft,
-    borderColor: colors.border,
-  },
-  demoBtnEmpText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  help: {
-    fontSize: fontSize.xs,
-    color: colors.muted,
-    textAlign: 'center',
-    marginTop: spacing.md,
-    lineHeight: 20,
-    fontWeight: '500',
-  },
+  submit: { marginTop: spacing.xl },
+  help: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted, marginTop: spacing.lg },
 });

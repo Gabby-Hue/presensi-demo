@@ -1,102 +1,52 @@
-// PresensiPro UI · Modern Shadcn Card
-// Crisp hairline border, soft ambient shadow, structured header.
-
+// Satu-satunya wadah isi. Jangan menaruh Card atau kotak bertepi lain di dalamnya.
 import React from 'react';
-import { StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { StyleSheet, View, ViewStyle } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { colors, fontSize, neoShadow, radius, spacing } from '../../theme';
+import { Text } from './Text';
+import { colors, fontSize, radius, spacing } from '../../theme';
 
 interface CardProps {
   children: React.ReactNode;
   title?: string;
   subtitle?: string;
   action?: React.ReactNode;
+  /** Tidak digambar lagi; dipertahankan agar pemanggil lama tetap jalan. */
   icon?: keyof typeof Feather.glyphMap;
   style?: ViewStyle;
 }
 
-export const Card: React.FC<CardProps> = ({ children, title, subtitle, action, icon, style }) => {
-  return (
-    <View style={[styles.card, neoShadow.sm, style]}>
-      {(title || action) && (
-        <View style={styles.header}>
-          <View style={styles.titleWrap}>
-            {title && (
-              <View style={styles.titleRow}>
-                {icon && (
-                  <View style={styles.iconBox}>
-                    <Feather name={icon} size={15} color={colors.primary} />
-                  </View>
-                )}
-                <Text style={styles.title}>{title}</Text>
-              </View>
-            )}
-            {subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
-          </View>
-          {action && <View style={styles.actionWrap}>{action}</View>}
+export const Card: React.FC<CardProps> = ({ children, title, subtitle, action, style }) => (
+  <View style={[styles.card, style]}>
+    {(title || action) && (
+      <View style={styles.header}>
+        <View style={styles.titleWrap}>
+          {title && <Text style={styles.title} accessibilityRole="header">{title}</Text>}
+          {subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
         </View>
-      )}
-      <View>{children}</View>
-    </View>
-  );
-};
+        {action && <View style={styles.actionWrap}>{action}</View>}
+      </View>
+    )}
+    {children}
+  </View>
+);
 
 const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
+    padding: spacing.lg,
+    marginBottom: spacing.lg,
   },
   header: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    columnGap: spacing.sm,
-    rowGap: spacing.sm,
-    marginBottom: spacing.sm,
-    paddingBottom: spacing.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderMuted,
+    gap: spacing.sm,
+    marginBottom: spacing.md,
   },
-  titleWrap: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: 200,
-    minWidth: 0,
-  },
-  actionWrap: {
-    flexShrink: 1,
-    minWidth: 0,
-    maxWidth: '100%',
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  iconBox: {
-    width: 26,
-    height: 26,
-    borderRadius: radius.sm,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 8,
-  },
-  title: {
-    fontSize: fontSize.md,
-    fontWeight: '700',
-    color: colors.ink,
-    letterSpacing: -0.2,
-  },
-  subtitle: {
-    fontSize: fontSize.xs,
-    color: colors.muted,
-    marginTop: 2,
-    lineHeight: 18,
-    fontWeight: '500',
-  },
+  titleWrap: { flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 0 },
+  actionWrap: { flexShrink: 1, minWidth: 0, maxWidth: '100%' },
+  title: { fontSize: fontSize.lg, fontWeight: '600', color: colors.ink },
+  subtitle: { fontSize: fontSize.sm, color: colors.muted, marginTop: 4, lineHeight: 22, maxWidth: 620 },
 });

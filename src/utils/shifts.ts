@@ -139,6 +139,22 @@ export const isLateForShift = (s: WorkShift, minutesSinceStart: number) =>
 export const isClockOutOpenForShift = (s: WorkShift, minutesSinceStart: number) =>
   minutesSinceStart >= shiftDuration(s);
 
+/** Warna shift yang bisa dipilih admin; nilainya di theme (shiftColors). */
+export const SHIFT_COLOR_KEYS = ['biru', 'kuning', 'oranye', 'hijau', 'ungu', 'toska', 'cokelat', 'abu'] as const;
+export type ShiftColor = (typeof SHIFT_COLOR_KEYS)[number];
+
+/** Warna pertama yang belum dipakai; warna pertama bila semuanya terpakai. */
+export const freeShiftColor = (used: (ShiftColor | undefined)[]): ShiftColor =>
+  SHIFT_COLOR_KEYS.find((k) => !used.includes(k)) || SHIFT_COLOR_KEYS[0];
+
+/** Warna tiap shift: pilihan admin. Shift lama yang belum dipilih memakai warna yang masih bebas di departemennya. */
+export function shiftColorMap(shifts: WorkShift[]): Record<string, ShiftColor> {
+  const out: Record<string, ShiftColor> = {};
+  for (const s of shifts) if (s.color) out[s.id] = s.color;
+  for (const s of shifts) if (!s.color) out[s.id] = freeShiftColor(shifts.filter((x) => x.department === s.department).map((x) => out[x.id]));
+  return out;
+}
+
 /** Validasi form shift. Mengembalikan pesan error atau null. */
 export function validateShiftTimes(start: string, end: string, late: string): string | null {
   if (start === end) return 'Jam pulang tidak boleh sama dengan jam masuk.';

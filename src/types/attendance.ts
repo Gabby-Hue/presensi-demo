@@ -38,7 +38,7 @@ export interface UserProfile {
   address?: string;
   emergencyContact?: string;
   deviceModel?: string;
-  deviceId?: string;
+  deviceId?: string;
   createdAt?: string;
   /** Data lama: shift tetap. Sekarang jadwal diatur lewat shiftSchedule saja. */
   shiftId?: string | null;
@@ -81,6 +81,7 @@ export interface WorkShift {
   startTime: string;
   endTime: string;
   lateDeadline: string;
+  color?: 'biru' | 'kuning' | 'oranye' | 'hijau' | 'ungu' | 'toska' | 'cokelat' | 'abu' | null; // kosong = belum dipilih
 }
 
 export interface OfficeSettings {

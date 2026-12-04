@@ -1,14 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import {
+  ActivityIndicator,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Text, TextInput } from '../ui/Text';
+import { IconButton } from '../ui/IconButton';
 import { Feather } from '@expo/vector-icons';
 import { UserProfile, WorkShift } from '../../types/attendance';
 import { AttendanceService } from '../../services/attendanceService';
+import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { SelectDropdown } from '../ui/SelectDropdown';
-import { colors, fontSize, radius } from '../../theme';
+import { colors, fontSize, radius, shiftColors, spacing, touch } from '../../theme';
 import { select, succeed, fail } from '../../services/feedbackService';
-import { DAY_LABELS, OFF, ShiftSchedule, isOvernight, shiftIdFor, validateShiftTimes, weekPattern } from '../../utils/shifts';
+import { DAY_LABELS, OFF, SHIFT_COLOR_KEYS, ShiftColor, ShiftSchedule, freeShiftColor, isOvernight, shiftColorMap, shiftIdFor, validateShiftTimes, weekPattern } from '../../utils/shifts';
 import { todayWIB } from '../../utils/dates';
 import { formatTimeInput, startTimeChange } from '../../utils/time';
 
@@ -20,18 +28,12 @@ interface Props {
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 // Kosong agar admin langsung mengetik; jam telat & pulang terisi otomatis dari jam masuk.
-const emptyForm = { name: '', start: '', end: '', late: '' };
+const emptyForm = { name: '', start: '', end: '', late: '', color: SHIFT_COLOR_KEYS[0] as ShiftColor };
 const TIME_PLACEHOLDER = { start: '08:00', late: '08:30', end: '16:00' } as const;
 
-const shiftColor = (s: WorkShift, list: WorkShift[]) => SHIFT_COLORS[Math.max(0, list.findIndex((x) => x.id === s.id)) % SHIFT_COLORS.length];
 const WEEK = [1, 2, 3, 4, 5, 6, 0]; // Senin dulu
-const SHIFT_COLORS = [
-  { bg: '#DBEAFE', text: '#1E40AF' },
-  { bg: '#FEF3C7', text: '#92400E' },
-  { bg: '#E0E7FF', text: '#3730A3' },
-  { bg: '#CCFBF1', text: '#115E59' },
-];
-const OFF_COLOR = { bg: '#FEE2E2', text: '#B91C1C' };
+const COLOR_NAMES: Record<ShiftColor, string> = { biru: 'Biru', kuning: 'Kuning', oranye: 'Oranye', hijau: 'Hijau', ungu: 'Ungu', toska: 'Toska', cokelat: 'Cokelat', abu: 'Abu-abu' };
+const OFF_COLOR = { bg: colors.dangerSoft, text: colors.dangerInk };
 const OFFICE_COLOR = { bg: colors.surfaceSoft, text: colors.muted };
 
 /**
@@ -58,7 +60,7 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
   const [formOpen, setFormOpen] = useState(false);
   // id shift yang sedang diedit (null = form tambah)
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<{ type: 'shift'; shift: WorkShift } | { type: 'dept'; dept: string } | null>(null);
+  const [confirm, setConfirm] = useState<{ type: 'shift'; shift: WorkShift } | { type: 'dept'; dept: string } | { type: 'copy'; from: UserProfile; staff: UserProfile[] } | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -96,10 +98,17 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
     return m;
   }, [users]);
 
+  const colorKeys = useMemo(() => shiftColorMap(shifts), [shifts]);
+  const colorOf = (s: WorkShift) => ({ bg: shiftColors[colorKeys[s.id]], text: colors.ink });
+  const newForm = (dept: string) => ({ ...emptyForm, color: freeShiftColor(shifts.filter((s) => s.department === dept).map((s) => colorKeys[s.id])) });
+  const warnColorLost = (s: WorkShift) => {
+    if (s.color !== form.color) setFormError('Jam shift tersimpan, tapi warnanya belum. Database perlu diperbarui dulu oleh pengelola aplikasi.');
+  };
+
   const addShift = async (dept: string) => {
     const name = form.name.trim();
-    if (!name) return setFormError('Nama shift wajib diisi (mis. Shift Pagi).');
-    if (![form.start, form.end, form.late].every((t) => TIME_RE.test(t))) return setFormError('Format jam harus HH:MM, mis. 07:00.');
+    if (!name) return setFormError('Nama shift wajib diisi, contoh: Shift Pagi.');
+    if (![form.start, form.end, form.late].every((t) => TIME_RE.test(t))) return setFormError('Tulis jam dengan format 07:00.');
     const timeError = validateShiftTimes(form.start, form.end, form.late);
     if (timeError) return setFormError(timeError);
     setBusy(true);
@@ -111,11 +120,13 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
           startTime: form.start,
           endTime: form.end,
           lateDeadline: form.late,
+          color: form.color,
         });
         setShifts((list) => list.map((s) => (s.id === updated.id ? updated : s)));
         setEditingId(null);
         setForm(emptyForm);
         setFormOpen(false);
+        warnColorLost(updated);
         succeed();
         onChanged();
         return;
@@ -127,10 +138,12 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
         startTime: form.start,
         endTime: form.end,
         lateDeadline: form.late,
+        color: form.color,
       });
       setShifts((s) => [...s, created]);
       setForm(emptyForm);
       setFormOpen(false);
+      warnColorLost(created);
       succeed();
     } catch (e: any) {
       fail();
@@ -174,7 +187,7 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
       onChanged();
     } catch (e: any) {
       fail();
-      setFormError(e?.message || 'Gagal menghapus divisi dari shift.');
+      setFormError(e?.message || 'Gagal menghapus departemen dari shift.');
     } finally {
       setBusy(false);
     }
@@ -208,6 +221,25 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
     });
   };
 
+  /** Samakan jadwal satu departemen dengan jadwal satu orang. */
+  const copyWeek = async (from: UserProfile, staff: UserProfile[]) => {
+    const next = hasAnyShift(from) ? (Object.fromEntries(weekPattern(withLocal(from), shifts).map((v, d) => [d, v])) as ShiftSchedule) : null;
+    setBusy(true);
+    setFormError(null);
+    try {
+      await Promise.all(Object.values(saveQueue.current)); // ketukan sebelumnya selesai dulu agar tidak menimpa
+      await AttendanceService.setUserShiftSchedule(staff.map((u) => u.id), next);
+      setSchedules((s) => ({ ...s, ...Object.fromEntries(staff.map((u) => [u.id, next])) }));
+      succeed();
+      onChanged();
+    } catch (e: any) {
+      fail();
+      setFormError('Jadwal gagal disamakan. ' + (e?.message || ''));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   /** Isi satu hari, atau semua hari yang bukan libur bila day tidak diberikan. */
   const paint = (u: UserProfile, value: string, day?: number) => {
     const week = weekPattern(withLocal(u), shifts);
@@ -223,36 +255,42 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
     return !!x.shiftId || Object.keys(x.shiftSchedule || {}).length > 0;
   };
 
-  const renderWeek = (u: UserProfile, deptShifts: WorkShift[], active: string) => {
+  const renderWeek = (u: UserProfile, active: string, staff: UserProfile[]) => {
     const week = weekPattern(withLocal(u), shifts);
     const offDays = WEEK.filter((d) => week[d] === OFF);
     return (
       <View key={u.id} style={styles.staffBlock}>
         <View style={styles.staffRow}>
-          <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={styles.staffInfo}>
             <Text style={styles.staffName} numberOfLines={1}>{u.fullName}</Text>
-            <Text style={[styles.deptSub, !offDays.length && { color: '#B45309', fontWeight: '700' }]}>
+            <Text style={[styles.sub, !offDays.length && { color: colors.warningInk }]}>
               {offDays.length ? 'Libur ' + offDays.map((d) => DAY_LABELS[d]).join(', ') : 'Belum ada hari libur'}
             </Text>
           </View>
           {active !== OFF && (
-            <TouchableOpacity onPress={() => paint(u, active)} hitSlop={8} accessibilityLabel={'Isi semua hari kerja ' + u.fullName}>
-              <Text style={styles.linkText}>Isi hari kerja</Text>
+            <TouchableOpacity style={styles.textBtn} onPress={() => paint(u, active)} accessibilityRole="button" accessibilityLabel={'Isi semua hari kerja ' + u.fullName}>
+              <Text style={styles.linkText}>Isi semua hari kerja</Text>
+            </TouchableOpacity>
+          )}
+          {staff.length > 1 && (
+            <TouchableOpacity style={styles.textBtn} disabled={busy} onPress={() => { select(); setConfirm({ type: 'copy', from: u, staff: staff.filter((x) => x.id !== u.id) }); }}
+              accessibilityRole="button" accessibilityLabel={'Salin jadwal ' + u.fullName + ' ke semua karyawan departemen ini'}>
+              <Text style={[styles.linkText, busy && { color: colors.faint }]}>Salin ke semua</Text>
             </TouchableOpacity>
           )}
           {hasAnyShift(u) && (
-            <TouchableOpacity onPress={() => saveWeek(u, null)} hitSlop={8} accessibilityLabel={'Kembalikan ' + u.fullName + ' ke jam kantor'}>
-              <Text style={[styles.linkText, { color: colors.muted }]}>Reset</Text>
+            <TouchableOpacity style={styles.textBtn} onPress={() => saveWeek(u, null)} accessibilityRole="button" accessibilityLabel={'Kembalikan ' + u.fullName + ' ke jam kantor'}>
+              <Text style={styles.linkText}>Pakai jam kantor</Text>
             </TouchableOpacity>
           )}
         </View>
         <View style={styles.weekRow}>
           {WEEK.map((d) => {
             const s = shifts.find((x) => x.id === week[d]);
-            const c = week[d] === OFF ? OFF_COLOR : s ? shiftColor(s, deptShifts) : OFFICE_COLOR;
+            const c = week[d] === OFF ? OFF_COLOR : s ? colorOf(s) : OFFICE_COLOR;
             const label = week[d] === OFF ? 'Libur' : s ? s.startTime : 'Kantor';
             return (
-              <TouchableOpacity key={d} onPress={() => paint(u, active, d)} style={[styles.dayCell, { backgroundColor: c.bg }]}
+              <TouchableOpacity key={d} onPress={() => paint(u, active, d)} disabled={busy} style={[styles.dayCell, { backgroundColor: c.bg }]}
                 accessibilityRole="button" accessibilityLabel={u.fullName + ', ' + DAY_LABELS[d] + ': ' + (s ? s.name : label)}>
                 <Text style={[styles.dayName, { color: c.text }]}>{DAY_LABELS[d]}</Text>
                 <Text style={[styles.dayValue, { color: c.text }]} numberOfLines={1}>{label}</Text>
@@ -276,44 +314,41 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
     select();
     setAddedDepts((d) => (d.includes(dept) ? d : [...d, dept]));
     setOpenDept(dept);
-    setForm(emptyForm);
+    setForm(newForm(dept));
     setFormError(null);
     setFormOpen(true);
   };
 
   if (currentAdmin.role !== 'superadmin' && !currentAdmin.companyId) {
     return (
-      <Card title="Shift Kerja" subtitle="Akun admin ini belum terhubung ke perusahaan." icon="clock">
+      <Card title="Shift kerja" subtitle="Akun admin ini belum terhubung ke perusahaan.">
         <Text style={styles.error}>Hubungi admin pusat untuk menautkan akun ini ke perusahaan sebelum mengatur shift.</Text>
       </Card>
     );
   }
 
   return (
-    <Card title="Shift Kerja" subtitle="Pilih divisi, buat jam shiftnya, lalu isi jadwal mingguan tiap karyawan termasuk hari liburnya. Divisi lain tetap jam kantor." icon="clock">
+    <Card>
       {loading ? (
         <ActivityIndicator color={colors.primary} style={{ marginVertical: 16 }} />
       ) : loadError ? (
         <Text style={styles.error}>{loadError}</Text>
       ) : (
-        <View style={{ gap: 8 }}>
-          <Text style={styles.label}>Tambah divisi</Text>
+        <View>
+          <Text style={styles.label}>Tambah departemen yang memakai shift</Text>
           <SelectDropdown
             options={hiddenDepts.map((d) => ({ value: d, label: d }))}
             value=""
             onChange={addDept}
             icon="plus"
-            placeholder={hiddenDepts.length ? 'Pilih divisi yang memakai shift' : 'Semua divisi sudah ditambahkan'}
-            emptyText="Semua divisi sudah ditambahkan."
-            accessibilityLabel="Tambah divisi yang memakai shift"
+            placeholder={hiddenDepts.length ? 'Pilih departemen' : 'Semua departemen sudah ditambahkan'}
+            emptyText="Semua departemen sudah ditambahkan."
+            accessibilityLabel="Tambah departemen yang memakai shift"
           />
+          <Text style={[styles.sub, { marginTop: 6, marginBottom: spacing.lg }]}>Departemen lain tetap memakai jam kantor.</Text>
 
           {visibleDepts.length === 0 && (
-            <View style={styles.emptyBox}>
-              <Feather name="clock" size={22} color={colors.muted} />
-              <Text style={styles.emptyTitle}>Belum ada divisi yang memakai shift</Text>
-              <Text style={styles.deptSub}>Semua karyawan masih memakai jam kantor. Pilih divisi di atas untuk mulai.</Text>
-            </View>
+            <Text style={styles.sub}>Belum ada departemen yang memakai shift. Semua karyawan masih memakai jam kantor.</Text>
           )}
 
           {visibleDepts.map((dept) => {
@@ -326,6 +361,8 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
                 <TouchableOpacity
                   style={styles.deptHead}
                   activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: open }}
                   onPress={() => {
                     select();
                     setOpenDept(open ? null : dept);
@@ -337,68 +374,69 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
                 >
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.deptName}>{dept}</Text>
-                    <Text style={styles.deptSub}>
-                      {deptShifts.length ? `${deptShifts.length} jam shift · ${staff.length} karyawan` : `Belum ada jam shift · ${staff.length} karyawan`}
+                    <Text style={styles.sub}>
+                      {deptShifts.length ? deptShifts.length + ' jam shift' : 'Belum ada jam shift'}, {staff.length} karyawan
                     </Text>
                   </View>
-                  <Feather name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.muted} />
+                  <Feather name={open ? 'chevron-up' : 'chevron-down'} size={20} color={colors.muted} />
                 </TouchableOpacity>
 
                 {open && (
                   <View style={styles.body}>
-                    <Text style={styles.step}>1. Jam shift</Text>
-                    {deptShifts.map((s) => (
-                      <View key={s.id} style={styles.shiftRow}>
-                        <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text style={styles.shiftName}>{s.name}</Text>
-                          <Text style={styles.deptSub}>
-                            {s.startTime} - {s.endTime} WIB{isOvernight(s) ? ' (lewat tengah malam)' : ''} · telat setelah {s.lateDeadline}
-                          </Text>
-                          {(() => {
-                            const mem = membersOf(s);
-                            return (
-                              <Text style={styles.members} numberOfLines={2}>
-                                {mem.length ? 'Hari ini ' + mem.length + ' orang: ' + mem.map((u) => u.fullName).join(', ') : 'Hari ini belum ada karyawan'}
-                              </Text>
-                            );
-                          })()}
+                    {(deptShifts.length > 0 || !formOpen) && <Text style={styles.step}>Jam shift</Text>}
+                    {deptShifts.map((s) => {
+                      const mem = membersOf(s);
+                      return (
+                        <View key={s.id} style={styles.shiftRow}>
+                          <View style={[styles.shiftSwatch, { backgroundColor: colorOf(s).bg }]} />
+                          <View style={styles.shiftInfo}>
+                            <Text style={styles.staffName}>{s.name}</Text>
+                            <Text style={styles.sub}>
+                              {s.startTime} sampai {s.endTime} WIB{isOvernight(s) ? ' besoknya' : ''}, telat setelah {s.lateDeadline}
+                            </Text>
+                            <Text style={styles.sub}>
+                              {mem.length ? 'Hari ini ' + mem.length + ' orang: ' + mem.map((u) => u.fullName).join(', ') : 'Hari ini tidak ada karyawan'}
+                            </Text>
+                          </View>
+                          <View style={styles.shiftActions}>
+                            <IconButton
+                              icon="edit-2"
+                              label={`Edit ${s.name}`}
+                              disabled={busy}
+                              onPress={() => {
+                                select();
+                                setEditingId(s.id);
+                                setForm({ name: s.name, start: s.startTime, end: s.endTime, late: s.lateDeadline, color: colorKeys[s.id] });
+                                setFormError(null);
+                                setFormOpen(true);
+                              }}
+                            />
+                            <IconButton icon="trash-2" danger label={`Hapus ${s.name}`} disabled={busy} onPress={() => { select(); setConfirm({ type: 'shift', shift: s }); }} />
+                          </View>
                         </View>
-                        <TouchableOpacity
-                          onPress={() => {
-                            select();
-                            setEditingId(s.id);
-                            setForm({ name: s.name, start: s.startTime, end: s.endTime, late: s.lateDeadline });
-                            setFormError(null);
-                            setFormOpen(true);
-                          }}
-                          disabled={busy}
-                          hitSlop={10}
-                          style={{ marginRight: 14 }}
-                          accessibilityLabel={`Ubah ${s.name}`}
-                        >
-                          <Feather name="edit-2" size={16} color={busy ? colors.faint : colors.primary} />
-                        </TouchableOpacity>
-                        <TouchableOpacity onPress={() => { select(); setConfirm({ type: 'shift', shift: s }); }} disabled={busy} hitSlop={10} accessibilityLabel={`Hapus ${s.name}`}>
-                          <Feather name="trash-2" size={17} color={busy ? colors.faint : colors.danger} />
-                        </TouchableOpacity>
-                      </View>
-                    ))}
+                      );
+                    })}
 
                     {deptShifts.length === 0 && !formOpen && (
-                      <Text style={[styles.deptSub, { marginTop: 8 }]}>Belum ada jam shift. Buat jam shift pertama untuk divisi ini.</Text>
+                      <Text style={styles.sub}>Buat jam shift pertama untuk departemen ini.</Text>
                     )}
 
                     {formOpen ? (
-                      <View style={styles.formBox}>
-                        <Text style={styles.label}>{editingId ? 'Ubah jam shift' : 'Jam shift baru'}</Text>
-                        <TextInput style={styles.input} placeholder="Nama shift, mis. Shift Pagi" value={form.name}
-                          placeholderTextColor={colors.faint} accessibilityLabel="Nama shift"
-                          onChangeText={(t) => setForm((f) => ({ ...f, name: t }))} />
+                      <View style={styles.form}>
+                        <Text style={styles.staffName}>{editingId ? 'Edit jam shift' : 'Jam shift baru'}</Text>
+                        <View style={styles.formCols}>
+                        <View style={styles.formCol}>
+                        <View>
+                          <Text style={styles.label}>Nama shift</Text>
+                          <TextInput style={styles.input} placeholder="Contoh: Shift Pagi" value={form.name}
+                            placeholderTextColor={colors.muted} accessibilityLabel="Nama shift"
+                            onChangeText={(t) => setForm((f) => ({ ...f, name: t }))} />
+                        </View>
                         <View style={styles.row}>
-                          {([['start', 'Masuk'], ['late', 'Batas telat'], ['end', 'Pulang']] as const).map(([k, lbl]) => (
-                            <View key={k} style={{ flex: 1 }}>
+                          {([['start', 'Jam masuk'], ['late', 'Telat setelah'], ['end', 'Jam pulang']] as const).map(([k, lbl]) => (
+                            <View key={k} style={{ flex: 1, minWidth: 0 }}>
                               <Text style={styles.label}>{lbl}</Text>
-                              <TextInput style={styles.input} value={form[k]} placeholder={TIME_PLACEHOLDER[k]} placeholderTextColor={colors.faint}
+                              <TextInput style={styles.input} value={form[k]} placeholder={TIME_PLACEHOLDER[k]} placeholderTextColor={colors.muted}
                                 maxLength={5} keyboardType="number-pad" accessibilityLabel={lbl}
                                 onChangeText={(t) => {
                                   if (k !== 'start') return setForm((f) => ({ ...f, [k]: formatTimeInput(t) }));
@@ -408,56 +446,71 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
                             </View>
                           ))}
                         </View>
-                        <Text style={[styles.deptSub, { marginTop: 4 }]}>Ketik jam masuk (mis. 0800), batas telat +30 menit dan jam pulang +8 jam terisi otomatis dan bisa diubah. Jam pulang lebih kecil dari jam masuk berarti lewat tengah malam.</Text>
+                        <Text style={styles.sub}>Isi jam masuk dulu, dua jam lainnya terisi otomatis dan bisa diubah. Untuk shift malam, jam pulang boleh lebih kecil dari jam masuk.</Text>
+                        </View>
+                        <View style={styles.formCol}>
+                          <Text style={styles.label}>Warna di jadwal</Text>
+                          <View style={styles.palette} accessibilityRole="radiogroup">
+                            {SHIFT_COLOR_KEYS.map((k) => {
+                              const owner = deptShifts.find((s) => s.id !== editingId && colorKeys[s.id] === k);
+                              const on = form.color === k;
+                              const taken = !!owner && !on && deptShifts.length < SHIFT_COLOR_KEYS.length;
+                              return (
+                                <TouchableOpacity key={k} style={[styles.colorBtn, on && styles.optionOn]} disabled={taken}
+                                  onPress={() => { select(); setForm((f) => ({ ...f, color: k })); }}
+                                  accessibilityRole="radio" accessibilityState={{ checked: on, disabled: taken }}
+                                  accessibilityLabel={COLOR_NAMES[k] + (taken ? ', dipakai ' + owner.name : '')}>
+                                  <View style={[styles.colorSwatch, { backgroundColor: shiftColors[k] }, taken && { opacity: 0.3 }]}>
+                                    {on && <Feather name="check" size={18} color={colors.ink} />}
+                                  </View>
+                                  <Text style={[styles.colorName, on && styles.optionTextOn, taken && { color: colors.muted }]} numberOfLines={1}>{taken ? 'Dipakai' : COLOR_NAMES[k]}</Text>
+                                </TouchableOpacity>
+                              );
+                            })}
+                          </View>
+                          <Text style={[styles.sub, { marginTop: spacing.xs }]}>Di departemen ini satu warna untuk satu shift. Departemen lain boleh memakai warna yang sama.</Text>
+                        </View>
+                        </View>
                         {formError ? <Text style={styles.error}>{formError}</Text> : null}
-                        <View style={styles.row}>
-                          <TouchableOpacity style={[styles.secondaryBtn, { flex: 1 }]} onPress={() => { select(); setFormOpen(false); setEditingId(null); setForm(emptyForm); setFormError(null); }}>
-                            <Text style={styles.secondaryBtnText}>Batal</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity style={[styles.addBtn, { flex: 2 }, busy && { opacity: 0.6 }]} disabled={busy} onPress={() => addShift(dept)}>
-                            <Feather name="check" size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
-                            <Text style={styles.addBtnText}>{editingId ? 'Simpan perubahan' : 'Simpan jam shift'}</Text>
-                          </TouchableOpacity>
+                        <View style={styles.formActions}>
+                          <Button title="Batal" variant="outline" fullWidth={false} style={{ flex: 1 }} onPress={() => { select(); setFormOpen(false); setEditingId(null); setForm(emptyForm); setFormError(null); }} />
+                          <Button title="Simpan" fullWidth={false} style={{ flex: 1 }} disabled={busy} onPress={() => addShift(dept)} />
                         </View>
                       </View>
                     ) : (
-                      <TouchableOpacity style={styles.secondaryBtn} onPress={() => { select(); setEditingId(null); setForm(emptyForm); setFormError(null); setFormOpen(true); }}>
-                        <Feather name="plus" size={14} color={colors.primary} style={{ marginRight: 6 }} />
-                        <Text style={[styles.secondaryBtnText, { color: colors.primary }]}>Tambah jam shift</Text>
-                      </TouchableOpacity>
+                      <Button title="Tambah jam shift" variant="outline" fullWidth={false} style={styles.addBtn} onPress={() => { select(); setEditingId(null); setForm(newForm(dept)); setFormError(null); setFormOpen(true); }} />
                     )}
 
                     {deptShifts.length > 0 && (
                       <>
-                        <Text style={[styles.step, { marginTop: 14 }]}>2. Jadwal mingguan</Text>
-                        <Text style={styles.deptSub}>
-                          Pilih isian di bawah, lalu ketuk harinya. Tersimpan otomatis dan berulang tiap minggu. Hari yang diisi shift tetap masuk walau tanggal merah.
+                        <Text style={[styles.step, { marginTop: spacing.xl }]}>Jadwal mingguan</Text>
+                        <Text style={styles.sub}>
+                          Pilih shift atau libur, lalu ketuk harinya. Langsung tersimpan dan berulang tiap minggu, termasuk tanggal merah.
                         </Text>
-                        <View style={styles.chips}>
-                          {[...deptShifts.map((s) => ({ id: s.id, name: s.name + ' ' + s.startTime + '-' + s.endTime, c: shiftColor(s, deptShifts) })),
+                        <View style={styles.options}>
+                          {[...deptShifts.map((s) => ({ id: s.id, name: s.name + ', ' + s.startTime + ' sampai ' + s.endTime, c: colorOf(s) })),
                             { id: OFF, name: 'Libur', c: OFF_COLOR }].map((o) => {
                             const on = o.id === active;
                             return (
                               <TouchableOpacity key={o.id} onPress={() => { select(); setBrush(o.id); }} accessibilityRole="button" accessibilityState={{ selected: on }}
-                                style={[styles.chip, { backgroundColor: o.c.bg, borderColor: on ? o.c.text : 'transparent' }]}>
-                                {on && <Feather name="check" size={13} color={o.c.text} />}
-                                <Text style={[styles.chipText, { color: o.c.text }]}>{o.name}</Text>
+                                style={[styles.option, on && styles.optionOn]}>
+                                <View style={[styles.optionKey, { backgroundColor: o.c.bg }]} />
+                                <Text style={[styles.optionText, on && styles.optionTextOn]}>{o.name}</Text>
                               </TouchableOpacity>
                             );
                           })}
                         </View>
                         {formError && !formOpen ? <Text style={styles.error}>{formError}</Text> : null}
                         {staff.length === 0 ? (
-                          <Text style={styles.deptSub}>Belum ada karyawan di departemen ini.</Text>
+                          <Text style={styles.sub}>Belum ada karyawan di departemen ini.</Text>
                         ) : (
-                          staff.map((u) => renderWeek(u, deptShifts, active))
+                          staff.map((u) => renderWeek(u, active, staff))
                         )}
                       </>
                     )}
 
-                    <TouchableOpacity style={styles.deleteDeptBtn} disabled={busy} onPress={() => { select(); setConfirm({ type: 'dept', dept }); }}>
-                      <Feather name="trash-2" size={13} color={colors.danger} style={{ marginRight: 6 }} />
-                      <Text style={styles.deleteDeptText}>Hapus divisi dari Shift Kerja</Text>
+                    <TouchableOpacity style={styles.deleteDeptBtn} disabled={busy} onPress={() => { select(); setConfirm({ type: 'dept', dept }); }} accessibilityRole="button">
+                      <Text style={styles.deleteText}>Berhenti memakai shift untuk departemen ini</Text>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -475,55 +528,77 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
           setConfirm(null);
           if (c?.type === 'shift') removeShift(c.shift);
           else if (c?.type === 'dept') removeDept(c.dept);
+          else if (c?.type === 'copy') copyWeek(c.from, c.staff);
         }}
-        title={confirm?.type === 'dept' ? 'Hapus divisi dari Shift Kerja?' : 'Hapus jam shift?'}
+        title={confirm?.type === 'copy' ? 'Salin jadwal ke semua?' : confirm?.type === 'dept' ? 'Berhenti memakai shift?' : 'Hapus jam shift?'}
         message={
-          confirm?.type === 'dept'
-            ? 'Semua jam shift divisi ' + confirm.dept + ' akan dihapus dan karyawannya kembali ke jam kantor. Karyawan divisi lain yang memakai shift ini juga kembali ke jam kantor.'
+          confirm?.type === 'copy'
+            ? 'Jadwal mingguan ' + confirm.staff.length + ' karyawan lain di departemen ini diganti menjadi sama dengan jadwal ' + confirm.from.fullName + '.'
+            : confirm?.type === 'dept'
+            ? 'Semua jam shift departemen ' + confirm.dept + ' akan dihapus dan karyawannya kembali ke jam kantor. Karyawan departemen lain yang memakai shift ini juga kembali ke jam kantor.'
             : confirm?.type === 'shift'
-            ? confirm.shift.name + ' (' + confirm.shift.startTime + ' - ' + confirm.shift.endTime + ') akan dihapus. Karyawan yang memakai shift ini kembali ke jam kantor pada hari itu.'
+            ? confirm.shift.name + ' (' + confirm.shift.startTime + ' sampai ' + confirm.shift.endTime + ') akan dihapus. Karyawan yang memakai shift ini kembali ke jam kantor pada hari itu.'
             : ''
         }
-        confirmText="Hapus"
-        icon="trash-2"
-        variant="danger"
+        confirmText={confirm?.type === 'copy' ? 'Salin' : 'Hapus'}
+        icon={confirm?.type === 'copy' ? 'copy' : 'trash-2'}
+        variant={confirm?.type === 'copy' ? 'primary' : 'danger'}
       />
     </Card>
   );
 };
 
 const styles = StyleSheet.create({
-  dept: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, overflow: 'hidden' },
-  deptHead: { flexDirection: 'row', alignItems: 'center', padding: 12, gap: 8 },
-  deptName: { fontSize: fontSize.md, fontWeight: '800', color: colors.ink },
-  deptSub: { fontSize: fontSize.xs, color: colors.muted, marginTop: 2 },
-  body: { paddingHorizontal: 12, paddingBottom: 12, gap: 6, borderTopWidth: 1, borderTopColor: colors.border },
-  shiftRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border },
-  shiftName: { fontSize: fontSize.sm, fontWeight: '700', color: colors.ink },
-  label: { fontSize: fontSize.xs, fontWeight: '700', color: colors.muted, marginTop: 6 },
-  input: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 8, fontSize: fontSize.sm, color: colors.ink, backgroundColor: '#FFFFFF', marginTop: 4 },
-  row: { flexDirection: 'row', gap: 8 },
-  error: { color: colors.danger, fontSize: fontSize.xs, fontWeight: '600', marginTop: 4 },
-  addBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: 10, marginTop: 8 },
-  addBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: fontSize.sm },
-  emptyBox: { alignItems: 'center', gap: 6, paddingVertical: 24, paddingHorizontal: 12, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.border, borderRadius: radius.md },
-  emptyTitle: { fontSize: fontSize.sm, fontWeight: '800', color: colors.ink, textAlign: 'center' },
-  formBox: { gap: 4, marginTop: 8, padding: 10, borderRadius: radius.md, backgroundColor: colors.surfaceSoft, borderWidth: 1, borderColor: colors.border },
-  secondaryBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, paddingVertical: 10, marginTop: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: '#FFFFFF' },
-  secondaryBtnText: { fontWeight: '700', fontSize: fontSize.sm, color: colors.ink },
-  deleteDeptBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 14, paddingVertical: 8, borderRadius: radius.md, borderWidth: 1, borderColor: colors.dangerSoft, backgroundColor: '#FFFFFF' },
-  deleteDeptText: { color: colors.danger, fontWeight: '700', fontSize: fontSize.xs },
-  members: { fontSize: fontSize.xs, color: colors.ink, marginTop: 2 },
-  step: { fontSize: fontSize.sm, fontWeight: '800', color: colors.ink, marginTop: 10 },
-  staffBlock: { paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border, gap: 6 },
-  staffRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  staffName: { fontSize: fontSize.sm, fontWeight: '700', color: colors.ink },
-  linkText: { fontSize: fontSize.xs, fontWeight: '700', color: colors.primary },
-  weekRow: { flexDirection: 'row', gap: 4 },
-  dayCell: { flex: 1, minWidth: 0, minHeight: 44, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
-  dayName: { fontSize: 11, fontWeight: '600' },
-  dayValue: { fontSize: 11, fontWeight: '800', marginTop: 1 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 8, paddingHorizontal: 12, borderRadius: radius.md, borderWidth: 2 },
-  chipText: { fontSize: fontSize.xs, fontWeight: '700' },
+  dept: { borderTopWidth: 1, borderTopColor: colors.border },
+  deptHead: { flexDirection: 'row', alignItems: 'center', minHeight: 64, paddingVertical: spacing.sm, gap: spacing.sm },
+  deptName: { fontSize: fontSize.md, fontWeight: '600', color: colors.ink },
+  sub: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22, fontVariant: ['tabular-nums'] },
+  body: { paddingBottom: spacing.sm },
+  step: { fontSize: fontSize.sm, fontWeight: '600', color: colors.ink, marginTop: spacing.xs, marginBottom: spacing.xs },
+  shiftRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.md, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.borderMuted },
+  shiftSwatch: { width: 24, height: 44, borderRadius: radius.sm },
+  palette: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  colorBtn: { flexBasis: '22%', flexGrow: 1, minWidth: 60, padding: 4, borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderStrong },
+  colorSwatch: { height: 34, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  colorName: { fontSize: fontSize.xs, color: colors.ink, textAlign: 'center', marginTop: 4 },
+  shiftInfo: { flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 0 },
+  shiftActions: { flexDirection: 'row' },
+  textBtn: { minHeight: 44, justifyContent: 'center' },
+  linkText: { fontSize: fontSize.sm, fontWeight: '500', color: colors.primaryDark },
+  deleteText: { fontSize: fontSize.sm, fontWeight: '500', color: colors.dangerInk },
+  label: { fontSize: fontSize.sm, fontWeight: '500', color: colors.ink, marginBottom: 6 },
+  input: {
+    minHeight: touch.inputMinHeight,
+    borderWidth: 1,
+    borderColor: colors.muted,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
+    fontSize: fontSize.sm,
+    color: colors.ink,
+    backgroundColor: colors.surface,
+    fontVariant: ['tabular-nums'],
+  },
+  row: { flexDirection: 'row', gap: spacing.sm },
+  error: { color: colors.dangerInk, fontSize: fontSize.sm, lineHeight: 22 },
+  form: { gap: spacing.md, paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.border },
+  // Dua kolom di laptop, satu di HP
+  formCols: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.xxl, rowGap: spacing.md },
+  formCol: { flexGrow: 1, flexShrink: 1, flexBasis: 300, minWidth: 0, gap: spacing.md },
+  formActions: { flexDirection: 'row', gap: spacing.sm, width: '100%', maxWidth: 400 },
+  addBtn: { alignSelf: 'flex-start', marginTop: spacing.sm },
+  options: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginVertical: spacing.md },
+  option: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 44, paddingHorizontal: 14, borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderStrong },
+  optionOn: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  optionKey: { width: 16, height: 16, borderRadius: radius.xs, borderWidth: 1, borderColor: colors.borderStrong },
+  optionText: { fontSize: fontSize.sm, color: colors.ink, flexShrink: 1 },
+  optionTextOn: { fontWeight: '600', color: colors.primaryDark },
+  staffBlock: { paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.xs },
+  staffRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.xl },
+  staffInfo: { flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 0 },
+  staffName: { fontSize: fontSize.sm, fontWeight: '600', color: colors.ink },
+  weekRow: { flexDirection: 'row', gap: 2, borderRadius: radius.sm, overflow: 'hidden' },
+  dayCell: { flex: 1, minWidth: 0, minHeight: 52, alignItems: 'center', justifyContent: 'center' },
+  dayName: { fontSize: fontSize.xs },
+  dayValue: { fontSize: fontSize.xs, fontWeight: '600', marginTop: 2, fontVariant: ['tabular-nums'] },
+  deleteDeptBtn: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', marginTop: spacing.md },
 });

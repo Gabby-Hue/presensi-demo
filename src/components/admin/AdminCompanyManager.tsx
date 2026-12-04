@@ -1,12 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import {
+  StyleSheet,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Text, TextInput } from '../ui/Text';
+import { IconButton } from '../ui/IconButton';
+import { PasswordInput } from '../ui/PasswordInput';
 import { AttendanceService } from '../../services/attendanceService';
 import { UserProfile } from '../../types/attendance';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
+import { Modal } from '../ui/Modal';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { Feather } from '@expo/vector-icons';
-import { colors, fontSize, radius } from '../../theme';
+import { colors, fontSize, radius, spacing, touch } from '../../theme';
 import { select, succeed, fail } from '../../services/feedbackService';
 import { SelectDropdown } from '../ui/SelectDropdown';
 
@@ -28,6 +36,13 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
 
+  const [showAddCompany, setShowAddCompany] = useState(false);
+  const [showAddAdmin, setShowAddAdmin] = useState(false);
+  const closeResult = () => {
+    setError(null);
+    setOkMsg(null);
+  };
+
   // Form admin cabang
   const [aName, setAName] = useState('');
   const [aEmail, setAEmail] = useState('');
@@ -39,7 +54,6 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
   // Reset password admin
   const [resetAdminTarget, setResetAdminTarget] = useState<UserProfile | null>(null);
   const [newPassword, setNewPassword] = useState('');
-  const [showNewPassword, setShowNewPassword] = useState(false);
   const [resetSaving, setResetSaving] = useState(false);
 
 
@@ -67,7 +81,7 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
 
   if (!isSuper) {
     return (
-      <Card title="PT / Perusahaan" subtitle={currentAdmin.companyName || 'Cabang Anda'} icon="briefcase">
+      <Card title="PT Anda">
         <Text style={styles.muted}>Anda mengelola {currentAdmin.companyName || 'PT Anda sendiri'}.</Text>
       </Card>
     );
@@ -90,6 +104,7 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
     }
     succeed();
     setName('');
+    setShowAddCompany(false);
     setOkMsg(res.message);
     await reload();
     onChanged();
@@ -98,7 +113,7 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
   const handleCreateBranchAdmin = async () => {
     setAError(null);
     if (!aName.trim() || !aEmail.trim() || !aPass) {
-      setAError('Lengkapi nama, email, dan kata sandi admin cabang.');
+      setAError('Lengkapi nama, email, dan kata sandi admin.');
       return;
     }
     if (aPass.length < 6) {
@@ -131,6 +146,7 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
     setAName('');
     setAEmail('');
     setAPass('');
+    setShowAddAdmin(false);
     setOkMsg(res.message);
     onChanged();
   };
@@ -186,174 +202,159 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
   };
 
   const admins = users.filter((u) => u.role === 'admin');
+  const companyFormOpen = showAddCompany || companies.length === 0;
+  const adminFormOpen = showAddAdmin || (admins.length === 0 && companies.length > 0);
 
   return (
-    <View style={{ gap: 14 }}>
-      {/* 1. KELOLA DAFTAR PT */}
-      <Card title="Daftar PT / Entitas Cabang" subtitle="Setiap PT terpisah total: admin, karyawan, titik kantor, dan absensi" icon="briefcase">
+    <View>
+      <Card
+        title="Daftar PT"
+        subtitle="Data karyawan, lokasi kantor, dan presensi tiap PT terpisah."
+        action={companyFormOpen ? undefined : <Button title="Tambah PT" icon="plus" fullWidth={false} onPress={() => setShowAddCompany(true)} />}
+      >
+        {companyFormOpen && (
+          <View style={styles.addForm}>
+            <Text style={styles.label}>Nama PT baru</Text>
+            <View style={styles.addRow}>
+              <TextInput
+                style={[styles.input, styles.addInput]}
+                placeholder="Contoh: PT Maju Bersama"
+                placeholderTextColor={colors.muted}
+                value={name}
+                onChangeText={setName}
+                onSubmitEditing={handleCreateCompany}
+                accessibilityLabel="Nama PT baru"
+              />
+              <Button title="Simpan" fullWidth={false} loading={saving} onPress={handleCreateCompany} />
+              {companies.length > 0 && <Button title="Batal" variant="outline" fullWidth={false} onPress={() => setShowAddCompany(false)} />}
+            </View>
+          </View>
+        )}
         {companies.length === 0 ? (
-          <Text style={styles.muted}>Belum ada PT terdaftar.</Text>
+          <Text style={styles.muted}>Belum ada PT.</Text>
         ) : (
           companies.map((c) => {
             const staff = users.filter((u) => (u.companyId ?? '') === c.id && u.role === 'employee').length;
             const adm = admins.filter((u) => (u.companyId ?? '') === c.id).length;
             return (
               <View key={c.id} style={styles.row}>
-                <View style={styles.iconBadge}>
-                  <Feather name="briefcase" size={15} color={colors.primaryDark} />
-                </View>
-                <View style={{ flex: 1 }}>
+                <View style={styles.rowMain}>
                   <Text style={styles.rowTitle}>{c.name}</Text>
-                  <Text style={styles.rowSub}>{adm} Admin Penanggung Jawab • {staff} Karyawan</Text>
+                  <Text style={styles.muted}>{adm} admin, {staff} karyawan</Text>
                 </View>
                 {companies.length > 1 && (
-                  <TouchableOpacity
-                    style={styles.actionIconBtnDanger}
-                    onPress={() => {
-                      select();
-                      setDeleteCompanyTarget(c);
-                    }}
-                    hitSlop={10}
-                  >
-                    <Feather name="trash-2" size={15} color={colors.danger} />
-                  </TouchableOpacity>
+                  <IconButton icon="trash-2" danger label={'Hapus ' + c.name} onPress={() => { select(); setDeleteCompanyTarget(c); }} />
                 )}
               </View>
             );
           })
         )}
-        {error && <Text style={styles.error}>{error}</Text>}
-        {okMsg && <Text style={styles.ok}>{okMsg}</Text>}
-        <View style={styles.inlineForm}>
-          <TextInput
-            style={[styles.input, { flex: 1, minWidth: 160 }]}
-            placeholder="Contoh: PT Perusahaan Contoh"
-            placeholderTextColor={colors.faint}
-            value={name}
-            onChangeText={setName}
-          />
-          <TouchableOpacity style={styles.addBtn} onPress={handleCreateCompany} disabled={saving} activeOpacity={0.8}>
-            <Feather name="plus" size={16} color="#fff" />
-            <Text style={styles.addBtnText}>{saving ? 'Menyimpan...' : 'Tambah PT'}</Text>
-          </TouchableOpacity>
-        </View>
       </Card>
 
-      {/* 2. FORM BUAT ADMIN CABANG */}
-      <Card title="Buat Admin Cabang Baru" subtitle="Admin cabang hanya melihat dan mengelola PT yang ditugaskan kepadanya" icon="user-plus">
-        {aError && <Text style={styles.error}>{aError}</Text>}
-        <Text style={styles.label}>Nama Admin Cabang</Text>
-        <TextInput style={styles.input} placeholder="Contoh: Budi Santoso" placeholderTextColor={colors.faint} value={aName} onChangeText={setAName} />
-        
-        <Text style={styles.label}>Email Login</Text>
-        <TextInput style={styles.input} placeholder="budi@kantor.co.id" placeholderTextColor={colors.faint} value={aEmail} onChangeText={setAEmail} autoCapitalize="none" keyboardType="email-address" />
-        
-        <Text style={styles.label}>Kata Sandi Awal</Text>
-        <TextInput style={styles.input} placeholder="Minimal 6 karakter" placeholderTextColor={colors.faint} value={aPass} onChangeText={setAPass} secureTextEntry />
-        
-        <Text style={styles.label}>PT yang Dikelola</Text>
-        <SelectDropdown
-          options={companies.map((co) => ({ value: co.id, label: co.name }))}
-          value={aCompany || companies[0]?.id || ''}
-          onChange={setACompany}
-          icon="briefcase"
-          placeholder="Pilih PT"
-          emptyText="Belum ada PT. Tambahkan PT terlebih dahulu."
-          accessibilityLabel="PT yang dikelola"
-        />
-        <Button title={aSaving ? 'Membuat...' : 'Buat Akun Admin Cabang'} icon="user-check" loading={aSaving} onPress={handleCreateBranchAdmin} style={{ marginTop: 12 }} />
-      </Card>
-
-      {/* 3. DAFTAR ADMIN CABANG AKTIF */}
-      <Card title={`Daftar Admin Cabang (${admins.length})`} subtitle="Admin penanggung jawab tiap cabang PT" icon="users">
-        {admins.length === 0 && <Text style={styles.muted}>Belum ada admin cabang.</Text>}
-        {admins.map((a) => {
-          return (
-            <View key={a.id} style={styles.adminCardRow}>
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>{a.fullName.substring(0, 2).toUpperCase()}</Text>
+      <Card
+        title="Admin PT"
+        subtitle="Setiap admin hanya bisa membuka data PT yang dipegangnya."
+        action={adminFormOpen ? undefined : <Button title="Tambah admin" icon="plus" fullWidth={false} onPress={() => setShowAddAdmin(true)} />}
+      >
+        {adminFormOpen && (
+          <View style={styles.addForm}>
+            <View style={styles.fields}>
+              <View style={styles.field}>
+                <Text style={styles.label}>Nama lengkap</Text>
+                <TextInput style={styles.input} placeholder="Contoh: Budi Santoso" placeholderTextColor={colors.muted} value={aName} onChangeText={setAName} accessibilityLabel="Nama lengkap" />
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.rowTitle}>{a.fullName}</Text>
-                <Text style={styles.rowEmail}>{a.email}</Text>
-                <Text style={styles.rowSub}>
-                  Admin Cabang • {a.companyName || 'Belum ada PT'}
-                </Text>
+              <View style={styles.field}>
+                <Text style={styles.label}>PT yang dipegang</Text>
+                <SelectDropdown
+                  options={companies.map((co) => ({ value: co.id, label: co.name }))}
+                  value={aCompany || companies[0]?.id || ''}
+                  onChange={setACompany}
+                  icon="briefcase"
+                  placeholder="Pilih PT"
+                  emptyText="Belum ada PT. Tambahkan PT dulu."
+                  accessibilityLabel="PT yang dipegang"
+                />
               </View>
-
-              <View style={{ flexDirection: 'row', gap: 6 }}>
-                <TouchableOpacity
-                  style={styles.actionIconBtn}
-                  onPress={() => {
-                    select();
-                    setResetAdminTarget(a);
-                    setNewPassword('');
-                    setShowNewPassword(false);
-                  }}
-                  hitSlop={10}
-                >
-                  <Feather name="edit-2" size={16} color={colors.primary} />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.actionIconBtnDanger}
-                  onPress={() => {
-                    select();
-                    setDeleteAdminTarget(a);
-                  }}
-                  hitSlop={10}
-                >
-                  <Feather name="trash-2" size={16} color={colors.danger} />
-                </TouchableOpacity>
+              <View style={styles.field}>
+                <Text style={styles.label}>Email</Text>
+                <TextInput style={styles.input} placeholder="Contoh: budi@perusahaan.co.id" placeholderTextColor={colors.muted} value={aEmail} onChangeText={setAEmail} autoCapitalize="none" keyboardType="email-address" accessibilityLabel="Email" />
+              </View>
+              <View style={styles.field}>
+                <Text style={styles.label}>Kata sandi awal</Text>
+                <PasswordInput placeholder="Minimal 6 karakter" value={aPass} onChangeText={setAPass} accessibilityLabel="Kata sandi awal" />
               </View>
             </View>
-          );
-        })}
+            {aError && <Text style={styles.error}>{aError}</Text>}
+            <View style={styles.btnRow}>
+              <Button title="Buat akun admin" fullWidth={false} loading={aSaving} onPress={handleCreateBranchAdmin} />
+              {admins.length > 0 && (
+                <Button
+                  title="Batal"
+                  variant="outline"
+                  fullWidth={false}
+                  onPress={() => {
+                    setShowAddAdmin(false);
+                    setAError(null);
+                  }}
+                />
+              )}
+            </View>
+          </View>
+        )}
+        {admins.length === 0 && <Text style={styles.muted}>Belum ada admin.</Text>}
+        {admins.map((a) => (
+          <View key={a.id} style={styles.row}>
+            <View style={styles.rowMain}>
+              <Text style={styles.rowTitle}>{a.fullName}</Text>
+              <Text style={styles.muted}>{a.companyName || 'Belum memegang PT'}</Text>
+              <Text style={styles.muted}>{a.email}</Text>
+            </View>
+            <View style={styles.links}>
+              <TouchableOpacity
+                style={styles.link}
+                onPress={() => {
+                  select();
+                  setResetAdminTarget(a);
+                  setNewPassword('');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={'Ganti kata sandi ' + a.fullName}
+              >
+                <Text style={styles.linkText}>Ganti kata sandi</Text>
+              </TouchableOpacity>
+              <IconButton icon="trash-2" danger label={'Hapus admin ' + a.fullName} onPress={() => { select(); setDeleteAdminTarget(a); }} />
+            </View>
+          </View>
+        ))}
       </Card>
 
       {/* DIALOG RESET PASSWORD ADMIN */}
-      {resetAdminTarget && (
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Ganti Kata Sandi Admin</Text>
-            <Text style={styles.modalSub}>Atur ulang sandi login untuk {resetAdminTarget.fullName} ({resetAdminTarget.email}).</Text>
-            <View style={styles.passwordWrap}>
-              <TextInput
-                style={[styles.input, { marginTop: 12, flex: 1 }]}
-                placeholder="Kata sandi baru (minimal 6 karakter)"
-                placeholderTextColor={colors.faint}
-                value={newPassword}
-                onChangeText={setNewPassword}
-                secureTextEntry={!showNewPassword}
-              />
-              <TouchableOpacity
-                style={styles.eyeBtn}
-                onPress={() => setShowNewPassword(!showNewPassword)}
-                hitSlop={8}
-              >
-                <Feather name={showNewPassword ? 'eye-off' : 'eye'} size={18} color={colors.muted} />
-              </TouchableOpacity>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
-              <Button title="Batal" variant="outline" onPress={() => setResetAdminTarget(null)} style={{ flex: 1 }} />
-              <Button
-                title={resetSaving ? 'Menyimpan...' : 'Simpan Sandi Baru'}
-                onPress={handleResetPassword}
-                disabled={resetSaving || newPassword.length < 6}
-                style={{ flex: 1.2 }}
-              />
-            </View>
-          </View>
+      <Modal visible={!!resetAdminTarget} onClose={() => setResetAdminTarget(null)} title="Ganti kata sandi admin">
+        <Text style={styles.body}>Untuk {resetAdminTarget?.fullName}, {resetAdminTarget?.email}</Text>
+        <Text style={styles.label}>Kata sandi baru</Text>
+        <PasswordInput placeholder="Minimal 6 karakter" value={newPassword} onChangeText={setNewPassword} accessibilityLabel="Kata sandi baru" />
+        <View style={[styles.btnRow, styles.modalBtns]}>
+          <Button title="Batal" variant="outline" fullWidth={false} onPress={() => setResetAdminTarget(null)} style={styles.btnFlex} />
+          <Button
+            title="Simpan kata sandi"
+            fullWidth={false}
+            loading={resetSaving}
+            onPress={handleResetPassword}
+            disabled={newPassword.length < 6}
+            style={styles.btnFlex}
+          />
         </View>
-      )}
+      </Modal>
 
       {/* DIALOG KONFIRMASI HAPUS ADMIN */}
       {deleteAdminTarget && (
         <ConfirmDialog
           visible={true}
-          title="Hapus Admin Cabang?"
-          message={`Yakin ingin menghapus akses admin untuk ${deleteAdminTarget.fullName} (${deleteAdminTarget.email})?`}
-          confirmText={deleteSaving ? 'Menghapus...' : 'Ya, Hapus'}
+          title="Hapus admin?"
+          message={`Akun admin ${deleteAdminTarget.fullName} (${deleteAdminTarget.email}) akan dihapus.`}
+          confirmText={deleteSaving ? 'Menghapus...' : 'Ya, hapus'}
           cancelText="Batal"
+          icon="trash-2"
           variant="danger"
           onConfirm={handleDeleteAdmin}
           onClose={() => setDeleteAdminTarget(null)}
@@ -364,162 +365,58 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
       {deleteCompanyTarget && (
         <ConfirmDialog
           visible={true}
-          title="Hapus Entitas PT?"
-          message={`Yakin ingin menghapus ${deleteCompanyTarget.name}? Semua titik kantor dan admin cabang terkait akan dihapus.`}
-          confirmText={deleteCompanySaving ? 'Menghapus...' : 'Ya, Hapus PT'}
+          title="Hapus PT?"
+          message={`${deleteCompanyTarget.name} akan dihapus beserta semua titik kantor dan adminnya.`}
+          confirmText={deleteCompanySaving ? 'Menghapus...' : 'Ya, hapus PT'}
           cancelText="Batal"
+          icon="trash-2"
           variant="danger"
           onConfirm={handleDeleteCompany}
           onClose={() => setDeleteCompanyTarget(null)}
         />
       )}
+
+      {/* HASIL TINDAKAN: dialog, supaya terlihat dari bagian mana pun di halaman */}
+      <ConfirmDialog
+        visible={!!(error || okMsg)}
+        onClose={closeResult}
+        onConfirm={closeResult}
+        title={error ? 'Belum berhasil' : 'Berhasil'}
+        message={error || okMsg || ''}
+        confirmText="Tutup"
+        singleButton={true}
+        icon={error ? 'alert-circle' : 'check-circle'}
+        variant={error ? 'danger' : 'primary'}
+      />
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  muted: { color: colors.muted, fontSize: fontSize.sm },
-  error: { color: colors.danger, fontSize: fontSize.xs, marginTop: 8 },
-  ok: { color: colors.primaryDark, fontSize: fontSize.xs, marginTop: 8, fontWeight: '700' },
-  label: { fontSize: fontSize.xs, fontWeight: '700', color: colors.ink, marginTop: 10, marginBottom: 4 },
+  muted: { fontSize: fontSize.sm, color: colors.muted },
+  body: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22, marginBottom: spacing.lg },
+  error: { fontSize: fontSize.sm, color: colors.dangerInk, lineHeight: 22 },
+  label: { fontSize: fontSize.sm, fontWeight: '500', color: colors.ink, marginBottom: spacing.xs },
   input: {
-    borderWidth: 1,
-    borderColor: '#E4EBF3',
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: fontSize.sm,
-    color: colors.ink,
-    backgroundColor: '#fff',
-    marginBottom: 2,
+    minHeight: touch.inputMinHeight, borderWidth: 1, borderColor: colors.muted, borderRadius: radius.md,
+    paddingHorizontal: spacing.md, fontSize: fontSize.sm, color: colors.ink, backgroundColor: colors.surface,
   },
+  addForm: { marginBottom: spacing.xxl, zIndex: 10 },
+  addRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  addInput: { flexGrow: 1, flexShrink: 1, flexBasis: 240, minWidth: 0 },
+  fields: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, marginBottom: spacing.sm },
+  field: { flexGrow: 1, flexShrink: 1, flexBasis: 380, minWidth: 0 },
+  btnRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
+  modalBtns: { marginTop: spacing.lg },
+  btnFlex: { flexGrow: 1 },
   row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#EEF2F7',
+    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.lg,
+    paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border,
   },
-  adminCardRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#EEF2F7',
-  },
-  rowTitle: { fontSize: fontSize.sm, fontWeight: '700', color: colors.ink },
-  rowEmail: { fontSize: fontSize.xs, color: colors.muted, marginTop: 1 },
-  rowSub: { fontSize: 11, color: colors.primaryDark, marginTop: 2, fontWeight: '600' },
-  iconBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatar: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarText: { fontSize: fontSize.xs, fontWeight: '800', color: colors.primaryDark },
-  inlineForm: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, rowGap: 8, marginTop: 14, alignItems: 'center' },
-  addBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.primary,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-  },
-  addBtnText: { color: '#fff', fontSize: fontSize.xs, fontWeight: '800' },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
-  chip: {
-    borderWidth: 1,
-    borderColor: '#E4EBF3',
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    backgroundColor: '#fff',
-  },
-  chipActive: { backgroundColor: colors.primarySoft, borderColor: colors.primary },
-  chipText: { fontSize: fontSize.xs, color: colors.muted, fontWeight: '600' },
-  chipTextActive: { color: colors.primaryDark, fontWeight: '800' },
-  actionIconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 8,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionIconBtnDanger: {
-    width: 34,
-    height: 34,
-    borderRadius: 8,
-    backgroundColor: colors.dangerSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalOverlay: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: 'rgba(15,23,42,0.6)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-    zIndex: 9999,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 420,
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    padding: 20,
-    shadowColor: '#000',
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    elevation: 8,
-  },
-  modalTitle: { fontSize: fontSize.md, fontWeight: '800', color: colors.ink },
-  modalSub: { fontSize: fontSize.xs, color: colors.muted, marginTop: 4 },
-  passwordRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 2,
-  },
-  passwordLabel: {
-    fontSize: 11,
-    color: colors.muted,
-    fontWeight: '600',
-  },
-  passwordVal: {
-    fontSize: 12,
-    color: colors.ink,
-    fontWeight: '700',
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
-  },
-  passwordWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    position: 'relative',
-    marginTop: 12,
-  },
-  eyeBtn: {
-    position: 'absolute',
-    right: 12,
-    height: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
+  rowMain: { flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 0, gap: 2 },
+  rowTitle: { fontSize: fontSize.md, fontWeight: '600', color: colors.ink },
+  links: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.xs, marginHorizontal: -spacing.xs },
+  link: { minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: spacing.xs },
+  linkText: { fontSize: fontSize.sm, fontWeight: '500', color: colors.primaryDark },
+  iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 });

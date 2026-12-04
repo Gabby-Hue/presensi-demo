@@ -1,18 +1,17 @@
-// PresensiPro UI · Modern Shadcn Button
-// Clean hairline borders, subtle ambient micro-shadow, and responsive tactile sound/vibration feedback.
+// Tombol utama aplikasi.
 
 import React from 'react';
 import {
   ActivityIndicator,
   StyleSheet,
-  Text,
   TouchableOpacity,
   TouchableOpacityProps,
   StyleProp,
   ViewStyle,
 } from 'react-native';
+import { Text } from './Text';
 import { Feather } from '@expo/vector-icons';
-import { colors, fontSize, neoShadow, radius, touch } from '../../theme';
+import { colors, fontSize, radius, touch } from '../../theme';
 import { tap } from '../../services/feedbackService';
 
 interface ButtonProps extends TouchableOpacityProps {
@@ -37,14 +36,14 @@ export const Button: React.FC<ButtonProps> = ({
   ...props
 }) => {
   const palette = {
-    primary: { bg: colors.primary, text: '#FFFFFF', border: colors.primary },
+    primary: { bg: colors.primary, text: colors.surface, border: colors.primary },
     secondary: { bg: colors.surfaceSoft, text: colors.ink, border: colors.border },
     outline: { bg: colors.surface, text: colors.ink, border: colors.borderStrong },
-    danger: { bg: colors.danger, text: '#FFFFFF', border: colors.danger },
+    danger: { bg: colors.danger, text: colors.surface, border: colors.danger },
   }[variant];
 
-  const effectiveTextColor = textColor || (disabled ? colors.faint : palette.text);
-  const iconColor = textColor || (disabled ? colors.faint : palette.text);
+  const effectiveTextColor = textColor || (disabled ? colors.muted : palette.text);
+  const iconColor = textColor || (disabled ? colors.muted : palette.text);
 
   return (
     <TouchableOpacity
@@ -52,7 +51,6 @@ export const Button: React.FC<ButtonProps> = ({
       disabled={disabled || loading}
       style={[
         styles.button,
-        !disabled && variant === 'primary' && neoShadow.sm,
         {
           backgroundColor: disabled ? colors.surfaceSoft : palette.bg,
           borderColor: disabled ? colors.border : palette.border,
@@ -70,7 +68,7 @@ export const Button: React.FC<ButtonProps> = ({
         <ActivityIndicator color={textColor || palette.text} size="small" />
       ) : (
         <>
-          {icon && <Feather name={icon} size={16} color={iconColor} style={styles.icon} />}
+          {icon && <Feather name={icon} size={18} color={iconColor} style={styles.icon} />}
           <Text style={[styles.text, { color: effectiveTextColor }]}>{title}</Text>
         </>
       )}
@@ -96,8 +94,7 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   text: {
-    fontSize: fontSize.sm,
+    fontSize: fontSize.md,
     fontWeight: '600',
-    letterSpacing: -0.1,
   },
 });

@@ -1,35 +1,19 @@
-// PresensiPro UI · Modern Shadcn Dock NavBar (5 Tabs)
-// Tab Bar: Presensi, Kegiatan, Profil (Bulat Tengah dengan Foto Asli), Kalender, Pengajuan.
-
+// Navigasi karyawan, Profil selalu lingkaran di tengah. HP: bar bawah. Laptop: bar atas.
 import React from 'react';
-import {
-  Image,
-  Platform,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { Image, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
-import { resolveMediaUrl } from '../../lib/api';
+import { Avatar } from './Avatar';
+import { Text } from './Text';
 import { select } from '../../services/feedbackService';
-import { colors, fontSize, neoShadow, radius } from '../../theme';
-import { getInitials } from '../../utils/dates';
+import { colors, fontSize, spacing } from '../../theme';
 
 export type UserTabKey = 'presensi' | 'kegiatan' | 'profil' | 'kalender' | 'izin';
 
-interface TabItem {
-  key: UserTabKey;
-  label: string;
-  icon: keyof typeof Feather.glyphMap;
-  isCenter?: boolean;
-}
-
-const TABS: TabItem[] = [
-  { key: 'presensi', label: 'Presensi', icon: 'check-circle' },
-  { key: 'kegiatan', label: 'Kegiatan', icon: 'clock' },
-  { key: 'profil', label: 'Profil', icon: 'user', isCenter: true },
+const TABS: Array<{ key: UserTabKey; label: string; icon: keyof typeof Feather.glyphMap }> = [
+  { key: 'presensi', label: 'Presensi', icon: 'home' },
+  { key: 'kegiatan', label: 'Kegiatan', icon: 'list' },
+  { key: 'profil', label: 'Profil', icon: 'user' },
   { key: 'kalender', label: 'Kalender', icon: 'calendar' },
   { key: 'izin', label: 'Pengajuan', icon: 'file-text' },
 ];
@@ -37,225 +21,119 @@ const TABS: TabItem[] = [
 interface BottomNavBarProps {
   activeTab: UserTabKey;
   onTabChange: (tab: UserTabKey) => void;
+  userName: string;
   userAvatarUrl?: string | null;
-  userName?: string;
   isProfileOpen?: boolean;
   onProfilePress?: () => void;
+  /** Bar atas untuk layar lebar. */
+  wide?: boolean;
+  /** Isi sebelah kanan bar atas. */
+  children?: React.ReactNode;
 }
 
 export const BottomNavBar: React.FC<BottomNavBarProps> = ({
   activeTab,
   onTabChange,
-  userAvatarUrl,
   userName,
+  userAvatarUrl,
   isProfileOpen = false,
   onProfilePress,
+  wide,
+  children,
 }) => {
   const insets = useSafeAreaInsets();
-  const bottomPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 14 : 8);
 
-  const handlePress = (tabKey: UserTabKey) => {
+  const handlePress = (key: UserTabKey) => {
     void select();
-    if (tabKey === 'profil' && onProfilePress) {
-      onProfilePress();
-      return;
-    }
-    if (tabKey !== activeTab) {
-      onTabChange(tabKey);
-    }
+    if (key === 'profil' && onProfilePress) onProfilePress();
+    else if (key !== activeTab || isProfileOpen) onTabChange(key);
   };
 
-  const realAvatarUri = userAvatarUrl ? (resolveMediaUrl(userAvatarUrl) || userAvatarUrl) : null;
-  const initials = getInitials(userName);
+  const tabs = TABS.map((tab) => {
+    const isProfile = tab.key === 'profil';
+    const active = isProfile ? isProfileOpen || activeTab === 'profil' : tab.key === activeTab && !isProfileOpen;
+    const color = active ? colors.primary : colors.muted;
+    return (
+      <TouchableOpacity
+        key={tab.key}
+        activeOpacity={0.7}
+        onPress={() => handlePress(tab.key)}
+        style={wide ? [styles.topTab, isProfile && styles.topProfile, active && !isProfile && styles.topTabOn] : styles.tab}
+        accessibilityRole="tab"
+        accessibilityLabel={tab.label}
+        accessibilityState={{ selected: active }}
+      >
+        {isProfile ? (
+          <View style={[styles.ring, !wide && styles.ringRaised, active && { borderColor: colors.primary }]}>
+            <Avatar name={userName} url={userAvatarUrl} size={wide ? 44 : 50} />
+          </View>
+        ) : (
+          <Feather name={tab.icon} size={wide ? 18 : 22} color={color} />
+        )}
+        {!(wide && isProfile) && (
+          <Text style={[styles.label, wide && { fontSize: fontSize.sm }, { color }, active && styles.labelActive]} numberOfLines={1}>
+            {tab.label}
+          </Text>
+        )}
+      </TouchableOpacity>
+    );
+  });
+
+  if (wide) {
+    return (
+      <View style={styles.top}>
+        <View style={styles.topInner}>
+          <View style={styles.side}>
+            <Image source={require('../../../assets/logo-cakra.png')} style={styles.logo} resizeMode="contain" />
+            <Text style={styles.brand}>PresensiPro</Text>
+          </View>
+          <View style={styles.topTabs} accessibilityRole="tablist">{tabs}</View>
+          <View style={[styles.side, { justifyContent: 'flex-end' }]}>{children}</View>
+        </View>
+      </View>
+    );
+  }
 
   return (
-    <View style={[styles.container, { paddingBottom: bottomPadding }]}>
-      <View style={styles.navRow}>
-        {TABS.map((tab) => {
-          const isActive = tab.isCenter
-            ? (isProfileOpen || activeTab === 'profil')
-            : (tab.key === activeTab && !isProfileOpen);
-
-          // Render Khusus Tombol Bulat Tengah (Profil dengan Foto Asli)
-          if (tab.isCenter) {
-            return (
-              <TouchableOpacity
-                key={tab.key}
-                activeOpacity={0.85}
-                onPress={() => handlePress(tab.key)}
-                style={styles.centerTabButton}
-                accessibilityRole="tab"
-                accessibilityLabel={tab.label}
-                accessibilityState={{ selected: isActive }}
-              >
-                <View
-                  style={[
-                    styles.centerCircle,
-                    isActive ? styles.centerCircleActive : styles.centerCircleInactive,
-                  ]}
-                >
-                  {realAvatarUri ? (
-                    <Image
-                      source={{ uri: realAvatarUri }}
-                      style={styles.centerAvatarImage}
-                    />
-                  ) : (
-                    <View style={styles.centerFallbackBox}>
-                      <Text style={styles.centerInitials}>{initials}</Text>
-                    </View>
-                  )}
-                </View>
-                <Text
-                  style={[
-                    styles.tabLabel,
-                    isActive ? styles.tabLabelActive : { marginTop: 2 },
-                  ]}
-                >
-                  {tab.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          }
-
-          // Render Tab Reguler
-          return (
-            <TouchableOpacity
-              key={tab.key}
-              activeOpacity={0.7}
-              onPress={() => handlePress(tab.key)}
-              style={styles.tabButton}
-              accessibilityRole="tab"
-              accessibilityLabel={tab.label}
-              accessibilityState={{ selected: isActive }}
-            >
-              <View style={[styles.tabContent, isActive && styles.tabContentActive]}>
-                <Feather
-                  name={tab.icon}
-                  size={18}
-                  color={isActive ? colors.primary : colors.muted}
-                />
-                <Text style={[styles.tabLabel, isActive && styles.tabLabelActive]}>
-                  {tab.label}
-                </Text>
-              </View>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+    <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 6) }]} accessibilityRole="tablist">
+      {tabs}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
+  bar: {
+    flexDirection: 'row',
+    justifyContent: 'center',
     backgroundColor: colors.surface,
     borderTopWidth: 1,
     borderTopColor: colors.border,
-    ...Platform.select({
-      ios: {
-        shadowColor: colors.ink,
-        shadowOffset: { width: 0, height: -2 },
-        shadowOpacity: 0.04,
-        shadowRadius: 6,
-      },
-      android: {
-        elevation: 6,
-      },
-      web: {
-        boxShadow: '0 -2px 10px rgba(15, 23, 42, 0.04)',
-      },
-    }),
   },
-  navRow: {
+  tab: { flex: 1, maxWidth: 130, height: 62, alignItems: 'center', justifyContent: 'flex-end', gap: 4, paddingBottom: 8 },
+  ring: { padding: 2, borderRadius: 999, borderWidth: 2, borderColor: colors.borderStrong, backgroundColor: colors.surface },
+  ringRaised: { marginTop: -28 },
+  label: { fontSize: fontSize.xs, fontWeight: '500' },
+  labelActive: { fontWeight: '700' },
+
+  top: { zIndex: 5, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border, paddingHorizontal: 32 },
+  topInner: { width: '100%', maxWidth: 1116, alignSelf: 'center', height: 72, flexDirection: 'row', alignItems: 'center' },
+  side: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  logo: { width: 32, height: 32 },
+  brand: { fontSize: fontSize.md, fontWeight: '600', color: colors.ink },
+  topTabs: { flexDirection: 'row', alignItems: 'center', height: 72 },
+  // Lebar sama di kiri dan kanan, jadi lingkaran Profil tepat di tengah layar
+  topTab: {
+    width: 122,
+    height: 72,
     flexDirection: 'row',
-    height: 60,
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingHorizontal: 4,
-    paddingTop: 4,
-  },
-  tabButton: {
-    flex: 1,
-    height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
+    borderTopWidth: 3,
+    borderTopColor: 'transparent',
+    borderBottomWidth: 3,
+    borderBottomColor: 'transparent',
   },
-  centerTabButton: {
-    flex: 1,
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: -14,
-  },
-  centerCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: colors.surface,
-    overflow: 'hidden',
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.18,
-        shadowRadius: 5,
-      },
-      android: {
-        elevation: 5,
-      },
-      web: {
-        boxShadow: '0 3px 10px rgba(15, 23, 42, 0.18)',
-      },
-    }),
-  },
-  centerCircleInactive: {
-    backgroundColor: '#0F172A',
-  },
-  centerCircleActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primarySoft,
-  },
-  centerAvatarImage: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 24,
-    resizeMode: 'cover',
-  },
-  centerFallbackBox: {
-    width: '100%',
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  centerInitials: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    letterSpacing: 0.5,
-  },
-  tabContent: {
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 4,
-    paddingHorizontal: 4,
-    borderRadius: 16,
-    gap: 2,
-    maxWidth: '100%',
-  },
-  tabContentActive: {
-    backgroundColor: '#DCFCE7', // Soft mint-green pill ala Material 3
-  },
-  tabLabel: {
-    fontSize: 10,
-    fontWeight: '500',
-    color: colors.muted,
-  },
-  tabLabelActive: {
-    color: '#15803D',
-    fontWeight: '800',
-  },
+  topTabOn: { borderBottomColor: colors.primary },
+  topProfile: { width: 84 },
 });

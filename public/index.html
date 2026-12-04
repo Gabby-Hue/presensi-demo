@@ -7,7 +7,7 @@
     <title>PresensiPro</title>
     <!-- Manifest + meta Apple: syarat web push di iPhone (harus "Tambah ke Layar Utama"). -->
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#1C1917" />
+    <meta name="theme-color" content="#0066FF" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="PresensiPro" />
@@ -26,11 +26,30 @@
         flex: 1;
       }
     </style>
+    <link rel="preload" href="/fonts/AtkinsonNext-400.ttf" as="font" type="font/ttf" crossorigin />
+    <style id="presensi-global">
+      @font-face { font-family: 'Atkinson Hyperlegible Next'; font-weight: 400; font-display: swap; src: url('/fonts/AtkinsonNext-400.ttf') format('truetype'); }
+      @font-face { font-family: 'Atkinson Hyperlegible Next'; font-weight: 500; font-display: swap; src: url('/fonts/AtkinsonNext-500.ttf') format('truetype'); }
+      @font-face { font-family: 'Atkinson Hyperlegible Next'; font-weight: 600; font-display: swap; src: url('/fonts/AtkinsonNext-600.ttf') format('truetype'); }
+      @font-face { font-family: 'Atkinson Hyperlegible Next'; font-weight: 700; font-display: swap; src: url('/fonts/AtkinsonNext-700.ttf') format('truetype'); }
+      :root { --aksen: #0066FF; --aksen-lembut: #99C2FF; }
+      html { accent-color: var(--aksen); }
+      ::selection { background: var(--aksen-lembut); }
+      input, textarea { caret-color: var(--aksen); }
+      /* Hover dan fokus untuk semua tombol; react-native-web tidak menyediakannya. */
+      [tabindex="0"] { transition: filter 140ms ease-out; }
+      @media (hover: hover) { [tabindex="0"]:hover { filter: brightness(0.95); } }
+      [tabindex="0"]:focus-visible, button:focus-visible, [role="button"]:focus-visible { outline: 3px solid var(--aksen) !important; outline-offset: 2px; }
+      /* Garis fokus tepat di atas garis tepi kolom, jadi tidak terpotong dialog atau daftar gulir. [data-field] = kotak yang membungkus isian. */
+      input:focus, textarea:focus, select:focus, [data-field]:has(input:focus) { outline: 2px solid var(--aksen) !important; outline-offset: -2px; }
+      [data-field] input:focus { outline: none !important; }
+      @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation-duration: 1ms !important; } }
+    </style>
   </head>
 
   <body>
     <noscript>
-      You need to enable JavaScript to run this app.
+      Aktifkan JavaScript di browser untuk membuka PresensiPro.
     </noscript>
     <div id="root"></div>
   </body>

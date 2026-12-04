@@ -1,3 +1,4 @@
+import { SHIFT_COLOR_KEYS } from '../utils/shifts';
 import { supabase, signUpClient } from '../lib/supabase';
 import {
   ApprovalStatus,
@@ -34,6 +35,8 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 function isUuid(v?: string | null): boolean {
   return typeof v === 'string' && UUID_REGEX.test(v);
 }
+
+const isValidCoords = (lat: number, lng: number) => Math.abs(lat) <= 90 && Math.abs(lng) <= 180; // NaN ikut ditolak
 
 function isHexColor(v: any): boolean {
   return typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v);
@@ -93,6 +96,7 @@ function mapShift(s: any): WorkShift {
     startTime: s.start_time,
     endTime: s.end_time,
     lateDeadline: s.late_deadline,
+    color: SHIFT_COLOR_KEYS.find((k) => k === s.color) || null,
   };
 }
 
@@ -164,6 +168,9 @@ function toAuthEmail(raw: string): { authEmail: string; mapped: boolean } {
 
 function translateAuthError(msgRaw: string): string {
   const m = (msgRaw || '').toLowerCase();
+  if (m.includes('rate limit')) {
+    return 'Terlalu banyak pendaftaran dalam waktu singkat. Tunggu beberapa menit lalu coba lagi.';
+  }
   if (m.includes('invalid login credentials') || m.includes('invalid_credentials')) {
     return 'Email atau kata sandi salah.';
   }
@@ -249,6 +256,18 @@ export class AttendanceService {
           profile.deviceId = devId;
           profile.deviceModel = devModel;
         }
+      }
+
+      if (profile.role !== 'employee') {
+        const { error: logError } = await supabase.from('audit_logs').insert({
+          user_id: profile.id,
+          user_name: profile.fullName || 'Admin',
+          user_role: profile.role,
+          company_id: profile.companyId || null,
+          action: 'login',
+          description: 'Masuk ke aplikasi',
+        });
+        if (logError) console.warn('Audit login gagal dicatat:', logError.message);
       }
 
       return { user: profile, error: null };
@@ -556,8 +575,8 @@ export class AttendanceService {
   }): Promise<{ success: boolean; message: string; office?: OfficeSettings }> {
     const name = params.officeName.trim();
     if (!name) return { success: false, message: 'Nama kantor tidak boleh kosong.' };
-    if (!isFinite(params.latitude) || !isFinite(params.longitude)) {
-      return { success: false, message: 'Koordinat tidak valid.' };
+    if (!isValidCoords(params.latitude, params.longitude)) {
+      return { success: false, message: `Koordinat ${name} tidak valid. Latitude -90 sampai 90, longitude -180 sampai 180.` };
     }
     if (!Number.isInteger(params.radiusMeters) || params.radiusMeters <= 0) {
       return { success: false, message: 'Radius harus bilangan bulat positif (meter).' };
@@ -607,8 +626,8 @@ export class AttendanceService {
   ): Promise<{ success: boolean; message: string }> {
     const name = params.officeName.trim();
     if (!name) return { success: false, message: 'Nama kantor tidak boleh kosong.' };
-    if (!isFinite(params.latitude) || !isFinite(params.longitude)) {
-      return { success: false, message: 'Koordinat tidak valid.' };
+    if (!isValidCoords(params.latitude, params.longitude)) {
+      return { success: false, message: `Koordinat ${name} tidak valid. Latitude -90 sampai 90, longitude -180 sampai 180.` };
     }
     if (!Number.isInteger(params.radiusMeters) || params.radiusMeters <= 0) {
       return { success: false, message: 'Radius harus bilangan bulat positif (meter).' };
@@ -682,6 +701,25 @@ export class AttendanceService {
       return data.map(mapUser);
     } catch {
       return [];
+    }
+  }
+
+  /** Rekan satu PT tanpa data pribadi; untuk layar karyawan (RLS menutup tabel profiles). */
+  static async getColleagues(): Promise<UserProfile[]> {
+    const { data, error } = await supabase.rpc('company_colleagues');
+    if (error) throw new Error(error.message);
+    return (data || []).map(mapUser);
+  }
+
+  /** Presensi satu PT tanpa alasan, foto, dan lokasi; untuk peringkat karyawan. */
+  static async getAttendanceBrief(fromDate: string): Promise<AttendanceRecord[]> {
+    const PAGE = 1000;
+    const all: any[] = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase.rpc('company_attendance_brief', { from_date: fromDate }).range(from, from + PAGE - 1);
+      if (error) throw new Error(error.message);
+      all.push(...(data || []));
+      if (!data || data.length < PAGE) return all.map(mapRecord);
     }
   }
 
@@ -1018,7 +1056,7 @@ export class AttendanceService {
         .select()
         .single();
 
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(error.code === '23505' ? `Departemen ${trimmed} sudah ada.` : error.message);
       const allDepts = await this.getDepartments(companyId);
       return {
         success: true,
@@ -1049,7 +1087,7 @@ export class AttendanceService {
     }
     try {
       const { error } = await supabase.from('departments').update({ name: trimmed }).eq('id', id);
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(error.code === '23505' ? `Departemen ${trimmed} sudah ada.` : error.message);
       return { success: true, message: `Departemen berhasil diubah menjadi "${trimmed}".` };
     } catch (e: any) {
       return { success: false, message: e?.message || 'Gagal mengubah nama departemen.' };
@@ -1108,14 +1146,15 @@ export class AttendanceService {
     }
   }
 
+  /** Satu pengajuan atau banyak sekaligus. Yang sudah diputuskan orang lain tidak ditimpa. */
   static async reviewApproval(
-    id: string,
+    id: string | string[],
     decision: 'approved' | 'rejected',
     reviewerId?: string,
     note?: string
   ): Promise<{ success: boolean; message: string }> {
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('attendances')
         .update({
           approval_status: decision,
@@ -1123,9 +1162,12 @@ export class AttendanceService {
           reviewed_at: new Date().toISOString(),
           review_note: note?.trim() || null,
         })
-        .eq('id', id);
+        .in('id', [id].flat())
+        .eq('approval_status', 'pending')
+        .select('id');
 
       if (error) throw new Error(error.message);
+      if (!data?.length) throw new Error('Pengajuan ini sudah diproses sebelumnya. Muat ulang halaman.');
       return {
         success: true,
         message: decision === 'approved' ? 'Pengajuan disetujui.' : 'Pengajuan ditolak.',
@@ -1188,7 +1230,7 @@ export class AttendanceService {
 
   static async getAuditLogs(companyId?: string): Promise<import('../types/attendance').AuditLog[]> {
     try {
-      let query = supabase.from('audit_logs').select('*, companies(name)').order('created_at', { ascending: false });
+      let query = supabase.from('audit_logs').select('*, companies(name)').order('created_at', { ascending: false }).limit(100);
       if (companyId) {
         query = query.eq('company_id', companyId);
       }
@@ -1225,18 +1267,17 @@ export class AttendanceService {
   }
 
   static async addShift(s: Omit<WorkShift, 'id'>): Promise<WorkShift> {
-    const { data, error } = await supabase
-      .from('shifts')
-      .insert({
-        company_id: s.companyId || null,
-        department: s.department,
-        name: s.name,
-        start_time: s.startTime,
-        end_time: s.endTime,
-        late_deadline: s.lateDeadline,
-      })
-      .select()
-      .single();
+    const row = {
+      company_id: s.companyId || null,
+      department: s.department,
+      name: s.name,
+      start_time: s.startTime,
+      end_time: s.endTime,
+      late_deadline: s.lateDeadline,
+    };
+    let { data, error } = await supabase.from('shifts').insert({ ...row, color: s.color }).select().single();
+    // database tanpa kolom color (migrasi 20261204120000): jam shift tetap tersimpan
+    if (error?.code === 'PGRST204') ({ data, error } = await supabase.from('shifts').insert(row).select().single());
     if (error) throw new Error(error.message);
     return mapShift(data);
   }
@@ -1308,13 +1349,10 @@ export class AttendanceService {
     if (!data || data.length === 0) throw new Error('Pengajuan ini sudah diproses sebelumnya. Muat ulang halaman.');
   }
 
-  static async updateShift(id: string, s: Pick<WorkShift, 'name' | 'startTime' | 'endTime' | 'lateDeadline'>): Promise<WorkShift> {
-    const { data, error } = await supabase
-      .from('shifts')
-      .update({ name: s.name, start_time: s.startTime, end_time: s.endTime, late_deadline: s.lateDeadline })
-      .eq('id', id)
-      .select()
-      .single();
+  static async updateShift(id: string, s: Pick<WorkShift, 'name' | 'startTime' | 'endTime' | 'lateDeadline' | 'color'>): Promise<WorkShift> {
+    const row = { name: s.name, start_time: s.startTime, end_time: s.endTime, late_deadline: s.lateDeadline };
+    let { data, error } = await supabase.from('shifts').update({ ...row, color: s.color }).eq('id', id).select().single();
+    if (error?.code === 'PGRST204') ({ data, error } = await supabase.from('shifts').update(row).eq('id', id).select().single());
     if (error) throw new Error(error.message);
     return mapShift(data);
   }
@@ -1326,8 +1364,8 @@ export class AttendanceService {
   }
 
   /** Jadwal mingguan karyawan; null = jam kantor. shift_id (data lama) dilepas agar hanya ada satu sumber jadwal. */
-  static async setUserShiftSchedule(userId: string, schedule: Record<string, string | null> | null): Promise<void> {
-    const { error } = await supabase.from('profiles').update({ shift_schedule: schedule, shift_id: null }).eq('id', userId);
+  static async setUserShiftSchedule(userId: string | string[], schedule: Record<string, string | null> | null): Promise<void> {
+    const { error } = await supabase.from('profiles').update({ shift_schedule: schedule, shift_id: null }).in('id', [userId].flat());
     if (error) throw error;
   }
 
@@ -1344,8 +1382,12 @@ export class AttendanceService {
     if (error) throw error;
   }
 
-  static async setUserWorkMinutes(userId: string, minutes: number | null): Promise<void> {
-    const { error } = await supabase.from('profiles').update({ work_minutes: minutes }).eq('id', userId);
-    if (error) throw error;
+  /** Ubah data kerja banyak karyawan dalam satu permintaan. */
+  static async updateEmployees(ids: string[], changes: { leaveQuota?: number; workMinutes?: number | null }): Promise<void> {
+    const patch: any = {};
+    if (changes.leaveQuota !== undefined) patch.leave_quota = changes.leaveQuota;
+    if (changes.workMinutes !== undefined) patch.work_minutes = changes.workMinutes;
+    const { error } = await supabase.from('profiles').update(patch).in('id', ids);
+    if (error) throw new Error(error.message);
   }
 }

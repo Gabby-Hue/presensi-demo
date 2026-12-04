@@ -1,50 +1,85 @@
+// Grafik kehadiran. Admin cabang: per hari, bulan, departemen. Admin pusat: ditambah per PT.
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { Text } from '../ui/Text';
 import { AttendanceRecord, OfficeSettings, ShiftSwap, UserProfile, WorkShift } from '../../types/attendance';
 import { AttendanceService } from '../../services/attendanceService';
 import { Card } from '../ui/Card';
-import { colors, fontSize, radius } from '../../theme';
-import { select } from '../../services/feedbackService';
+import { Choices, Donut, Part, RankBars, StackedColumns } from '../ui/Chart';
+import { Stats } from '../ui/Stats';
+import { SelectDropdown } from '../ui/SelectDropdown';
+import { chartColors, colors, fontSize, spacing } from '../../theme';
 import { todayWIB } from '../../utils/dates';
+import { deptName } from '../../utils/staff';
 import { swapOverrides } from '../../utils/shifts';
-import { buildInsights } from '../../utils/insights';
+import { DayPoint, Insights, buildInsights, foldParts, monthStart, sumByMonth } from '../../utils/insights';
 import { DAY_PALETTE } from '../user/MonthAttendanceCalendar';
+import { readableDates } from './LeaveDetailModal';
 
 interface Props {
   currentAdmin: UserProfile;
   users: UserProfile[];
   offices: OfficeSettings[];
+  /** Diisi untuk admin pusat. */
+  companies?: Array<{ id: string; name: string }>;
 }
 
-const RANGES = [7, 14, 30] as const;
-const SERIES = [
-  { key: 'tepat', label: 'Tepat waktu', color: DAY_PALETTE.lengkap.bg },
-  { key: 'telat', label: 'Telat', color: DAY_PALETTE.telat.bg },
-  { key: 'izin', label: 'Izin/Sakit', color: DAY_PALETTE.izin.bg },
-  { key: 'alpha', label: 'Alpha', color: DAY_PALETTE.absen.bg },
-] as const;
-const CHART_H = 140;
+type Group = 'day' | 'month' | 'company' | 'dept';
+type Measure = 'rate' | 'active' | 'staff' | 'hadir' | 'telat' | 'izin' | 'alpha';
+type Counts = Omit<DayPoint, 'date'>;
+type GroupData = { staff: UserProfile[]; data: Insights };
 
-export const AdminInsights: React.FC<Props> = ({ currentAdmin, users, offices }) => {
-  const [range, setRange] = useState<(typeof RANGES)[number]>(30);
+const MONTHS = 6;
+const RANGES = [7, 14, 30].map((n) => ({ value: n, label: `${n} hari` }));
+const SHAPES = [
+  { value: 'bar', label: 'Batang' },
+  { value: 'pie', label: 'Lingkaran' },
+] as const;
+const MEASURES: Array<{ value: Measure; label: string; unit: string; hint: string; percent?: boolean }> = [
+  { value: 'rate', label: 'Tingkat kehadiran', unit: '', hint: 'Jumlah hadir dibagi jumlah hari kerja wajib.', percent: true },
+  { value: 'active', label: 'Karyawan aktif', unit: '', hint: 'Karyawan yang absen masuk minimal sekali dalam rentang ini.', percent: true },
+  { value: 'staff', label: 'Jumlah karyawan', unit: 'karyawan', hint: 'Karyawan yang terdaftar sekarang.' },
+  { value: 'hadir', label: 'Hadir', unit: 'kali hadir', hint: 'Jumlah absen masuk, tepat waktu maupun telat.' },
+  { value: 'telat', label: 'Telat', unit: 'kali telat', hint: 'Jumlah absen masuk yang lewat batas telat.' },
+  { value: 'izin', label: 'Izin atau sakit', unit: 'hari izin', hint: 'Hari kerja dengan izin atau sakit yang disetujui.' },
+  { value: 'alpha', label: 'Alpa', unit: 'hari alpa', hint: 'Hari kerja tanpa absen dan tanpa izin. Hari ini belum dihitung.' },
+];
+
+const statusParts = (c: Counts): Part[] => [
+  { key: 'tepat', label: 'Tepat waktu', value: c.tepat, color: DAY_PALETTE.lengkap.bg },
+  { key: 'telat', label: 'Telat', value: c.telat, color: DAY_PALETTE.telat.bg },
+  { key: 'izin', label: 'Izin atau sakit', value: c.izin, color: DAY_PALETTE.izin.bg },
+  { key: 'alpha', label: 'Alpa', value: c.alpha, color: DAY_PALETTE.absen.bg },
+];
+const monthName = (m: string, long?: boolean) =>
+  new Date(Number(m.slice(0, 4)), Number(m.slice(5)) - 1, 1).toLocaleDateString('id-ID', long ? { month: 'long', year: 'numeric' } : { month: 'short' });
+const deptOf = (u: UserProfile) => deptName(u.department);
+
+export const AdminInsights: React.FC<Props> = ({ currentAdmin, users, offices, companies }) => {
+  const isSuper = !!companies;
+  const companyId = currentAdmin.companyId || undefined;
+  const [group, setGroup] = useState<Group>(isSuper ? 'company' : 'day');
+  const [shape, setShape] = useState<'bar' | 'pie'>('bar');
+  const [range, setRange] = useState(30);
+  const [measure, setMeasure] = useState<Measure>('rate');
+  const [pt, setPt] = useState('');
+  const [month, setMonth] = useState('');
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [shifts, setShifts] = useState<WorkShift[]>([]);
   const [swaps, setSwaps] = useState<ShiftSwap[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [hover, setHover] = useState<number | null>(null);
-  const companyId = currentAdmin.companyId || undefined;
 
   const today = todayWIB();
-  // Selalu ambil 30 hari agar ganti rentang tidak memuat ulang
-  const from30 = todayWIB(new Date(Date.now() - 29 * 86400e3));
+  const firstMonth = monthStart(today, MONTHS - 1);
 
   useEffect(() => {
     setLoading(true);
     Promise.all([
-      AttendanceService.getAllAttendances({ startDate: todayWIB(new Date(Date.now() - 60 * 86400e3)), companyId }),
+      // Mundur sebulan lagi: izin panjang bisa dimulai sebelum rentang grafik
+      AttendanceService.getAllAttendances({ startDate: monthStart(today, MONTHS), companyId, strict: true }),
       AttendanceService.getShifts(companyId).catch(() => [] as WorkShift[]),
-      AttendanceService.getShiftSwaps({ companyId, status: ['approved'], fromDate: from30 }).catch(() => [] as ShiftSwap[]),
+      AttendanceService.getShiftSwaps({ companyId, status: ['approved'], fromDate: firstMonth }).catch(() => [] as ShiftSwap[]),
     ])
       .then(([recs, sh, sw]) => {
         setRecords(recs);
@@ -52,214 +87,237 @@ export const AdminInsights: React.FC<Props> = ({ currentAdmin, users, offices })
         setSwaps(sw);
         setError(null);
       })
-      .catch((e) => setError('Gagal memuat data grafik. (' + (e?.message || e) + ')'))
+      .catch((e) => setError('Data grafik gagal dimuat. Periksa koneksi internet lalu buka lagi halaman ini. (' + (e?.message || e) + ')'))
       .finally(() => setLoading(false));
   }, [companyId]);
 
-  const data = useMemo(() => {
-    const from = todayWIB(new Date(Date.now() - (range - 1) * 86400e3));
-    const withSwaps = swaps.length ? users.map((u) => ({ ...u, shiftOverrides: swapOverrides(swaps, u.id) })) : users;
-    return buildInsights(withSwaps, records, shifts, offices, from, today);
-  }, [range, users, records, shifts, swaps, offices, today]);
+  const people = useMemo(() => {
+    const scope = users.filter((u) => u.role === 'employee' && (!pt || u.companyId === pt || group === 'company'));
+    return swaps.length ? scope.map((u) => ({ ...u, shiftOverrides: swapOverrides(swaps, u.id) })) : scope;
+  }, [users, swaps, pt, group]);
 
-  // Employee of the month: selalu bulan kalender berjalan (data 60 hari sudah mencakup)
-  const month = useMemo(() => {
-    const withSwaps = swaps.length ? users.map((u) => ({ ...u, shiftOverrides: swapOverrides(swaps, u.id) })) : users;
-    return buildInsights(withSwaps, records, shifts, offices, today.slice(0, 8) + '01', today).leaderboard.slice(0, 10);
-  }, [users, records, shifts, swaps, offices, today]);
+  const from = todayWIB(new Date(Date.now() - (range - 1) * 86400e3));
+  const build = (list: UserProfile[], start: string) => buildInsights(list, records, shifts, offices, start, today);
 
-  const maxDay =Math.max(1, ...data.days.map((d) => d.tepat + d.telat + d.izin + d.alpha));
-  const maxDeptTelat = Math.max(1, ...data.byDept.map((d) => d.telat));
-  const hovered = hover != null ? data.days[hover] : null;
+  const data = useMemo(() => build(people, from), [people, records, shifts, offices, from, today]);
+  const best = useMemo(() => build(people, today.slice(0, 8) + '01').leaderboard.slice(0, 10), [people, records, shifts, offices, today]);
+  const months = useMemo(
+    () => (group === 'month' ? sumByMonth(build(people, firstMonth).days) : []),
+    [group, people, records, shifts, offices, firstMonth, today]
+  );
+
+  // Urutan tetap (terbanyak karyawannya dulu), supaya warna satu kelompok tidak berubah saat ukurannya diganti
+  const groups = useMemo(() => {
+    if (group !== 'company' && group !== 'dept') return [];
+    const list =
+      group === 'company'
+        ? (companies || []).map((c) => ({ key: c.id, label: c.name, staff: people.filter((u) => u.companyId === c.id) }))
+        : [...new Set(people.map(deptOf))].map((d) => ({ key: d, label: d, staff: people.filter((u) => deptOf(u) === d) }));
+    return list
+      .sort((a, b) => b.staff.length - a.staff.length || a.label.localeCompare(b.label))
+      .map((g) => ({ ...g, data: build(g.staff, from) }));
+  }, [group, companies, people, records, shifts, offices, from, today]);
+
+  const grouped = group === 'company' || group === 'dept';
+  // Persentase tidak bisa dijumlah menjadi satu lingkaran
+  const measures = shape === 'pie' ? MEASURES.filter((m) => !m.percent) : MEASURES;
+  const m = measures.find((x) => x.value === measure) || measures[0];
+  const valueOf = (g: GroupData): number => {
+    const t = g.data.totals;
+    if (m.value === 'rate') return g.data.attendanceRate;
+    if (m.value === 'active') return g.staff.length ? (g.data.leaderboard.length / g.staff.length) * 100 : 0;
+    if (m.value === 'staff') return g.staff.length;
+    return m.value === 'hadir' ? t.tepat + t.telat : t[m.value];
+  };
+  const textOf = (g: GroupData) =>
+    g.staff.length === 0
+      ? 'Belum ada karyawan'
+      : m.value === 'rate'
+      ? `${g.data.attendanceRate}%`
+      : m.value === 'active'
+      ? `${g.data.leaderboard.length} dari ${g.staff.length} orang`
+      : valueOf(g).toLocaleString('id-ID');
+
+  const shownMonth = months.find((x) => x.month === month) || months[months.length - 1];
+  const groupOptions: Array<{ value: Group; label: string }> = [
+    ...(isSuper ? [{ value: 'company' as const, label: 'Per PT' }] : []),
+    { value: 'day', label: 'Per hari' },
+    { value: 'month', label: 'Per bulan' },
+    { value: 'dept', label: 'Per departemen' },
+  ];
 
   return (
-    <Card
-      title="Grafik Kehadiran"
-      subtitle="Tren harian, divisi paling sering telat, dan karyawan yang perlu perhatian"
-      icon="bar-chart-2"
-      style={{ marginTop: 14 }}
-      action={
-        <View style={styles.rangeRow}>
-          {RANGES.map((r) => (
-            <TouchableOpacity key={r} onPress={() => { select(); setRange(r); setHover(null); }}
-              style={[styles.rangeChip, range === r && styles.rangeChipOn]} accessibilityState={{ selected: range === r }}>
-              <Text style={[styles.rangeText, range === r && { color: '#FFFFFF' }]}>{r} hari</Text>
-            </TouchableOpacity>
-          ))}
+    <>
+      <Card>
+        <View style={styles.filters}>
+          <Choices label="Kelompokkan" options={groupOptions} value={group} onChange={setGroup} />
+          <Choices label="Bentuk grafik" options={SHAPES} value={shape} onChange={setShape} />
+          {group !== 'month' && <Choices label="Rentang waktu" options={RANGES} value={range} onChange={setRange} />}
         </View>
-      }
-    >
-      {loading ? (
-        <ActivityIndicator color={colors.primary} style={{ marginVertical: 24 }} />
-      ) : error ? (
-        <Text style={styles.error}>{error}</Text>
-      ) : (
-        <View style={{ gap: 18 }}>
-          {/* KPI */}
-          <View style={styles.kpiRow}>
-            <Kpi label="Tingkat kehadiran" value={data.attendanceRate + '%'} color={colors.primary} />
-            <Kpi label="Telat" value={String(data.totals.telat)} color={DAY_PALETTE.telat.bg} />
-            <Kpi label="Izin/Sakit" value={String(data.totals.izin)} color={DAY_PALETTE.izin.bg} />
-            <Kpi label="Alpha" value={String(data.totals.alpha)} color={DAY_PALETTE.absen.bg} />
-          </View>
-
-          {/* Tren harian (batang bertumpuk) */}
-          <View>
-            <Text style={styles.section}>Tren harian</Text>
-            <Text style={styles.hint}>
-              {hovered
-                ? hovered.date.slice(8) + '/' + hovered.date.slice(5, 7) + ': ' +
-                  hovered.tepat + ' tepat, ' + hovered.telat + ' telat, ' + hovered.izin + ' izin, ' + hovered.alpha + ' alpha'
-                : 'Ketuk batang untuk melihat angka per hari.'}
-            </Text>
-            <View style={styles.chart}>
-              {data.days.map((d, i) => {
-                const total = d.tepat + d.telat + d.izin + d.alpha;
-                return (
-                  <TouchableOpacity key={d.date} style={styles.barCol} activeOpacity={0.7}
-                    onPress={() => setHover(hover === i ? null : i)}
-                    accessibilityLabel={d.date + ': ' + d.tepat + ' tepat, ' + d.telat + ' telat, ' + d.izin + ' izin, ' + d.alpha + ' alpha'}>
-                    <View style={[styles.barStack, { height: (total / maxDay) * CHART_H }, hover === i && styles.barHover]}>
-                      {SERIES.map((s) => {
-                        const v = d[s.key];
-                        return v ? <View key={s.key} style={{ flex: v, backgroundColor: s.color }} /> : null;
-                      }).reverse()}
-                    </View>
-                    <Text style={styles.barLabel}>
-                      {i === 0 || i === data.days.length - 1 || (range > 7 ? i % 5 === 0 : true) ? Number(d.date.slice(8)) : ''}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-            <View style={styles.legend}>
-              {SERIES.map((s) => (
-                <View key={s.key} style={styles.legendItem}>
-                  <View style={[styles.legendDot, { backgroundColor: s.color }]} />
-                  <Text style={styles.legendText}>{s.label}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-
-          {/* Divisi paling sering telat */}
-          <View>
-            <Text style={styles.section}>Divisi paling sering telat</Text>
-            {data.byDept.length === 0 ? (
-              <Text style={styles.hint}>Belum ada data kehadiran di rentang ini.</Text>
-            ) : (
-              data.byDept.slice(0, 6).map((d) => (
-                <View key={d.dept} style={styles.hRow}>
-                  <Text style={styles.hLabel} numberOfLines={1}>{d.dept}</Text>
-                  <View style={styles.hTrack}>
-                    <View style={[styles.hBar, { width: `${(d.telat / maxDeptTelat) * 100}%` as `${number}%`, backgroundColor: DAY_PALETTE.telat.bg }]} />
-                  </View>
-                  <Text style={styles.hValue}>{d.telat}x · {d.rate}%</Text>
-                </View>
-              ))
+        {(grouped || isSuper) && (
+          <View style={styles.pickers}>
+            {grouped && (
+              <View style={styles.picker}>
+                <Text style={styles.label}>Yang dibandingkan</Text>
+                <SelectDropdown
+                  options={measures.map(({ value, label }) => ({ value, label }))}
+                  value={m.value}
+                  onChange={(v) => setMeasure(v as Measure)}
+                  accessibilityLabel={`Yang dibandingkan: ${m.label}`}
+                />
+              </View>
             )}
-            <Text style={styles.hint}>Persen = telat dibanding jumlah kehadiran divisi itu.</Text>
+            {companies && group !== 'company' && (
+              <View style={styles.picker}>
+                <Text style={styles.label}>PT</Text>
+                <SelectDropdown
+                  options={[{ value: '', label: 'Semua PT' }, ...companies.map((c) => ({ value: c.id, label: c.name }))]}
+                  value={pt}
+                  onChange={setPt}
+                  accessibilityLabel="Pilih PT"
+                />
+              </View>
+            )}
           </View>
+        )}
 
-          {/* Leaderboard bulan ini */}
-          <View>
-            <Text style={styles.section}>Employee of the Month</Text>
-            <Text style={styles.hint}>Bulan berjalan. Skor = tepat waktu x3 + telat x1 - alpha x5. Izin/sakit tidak mengurangi.</Text>
-            {month.length === 0 ? (
+        {loading ? (
+          <ActivityIndicator color={colors.primary} style={{ marginVertical: 80 }} />
+        ) : error ? (
+          <Text style={styles.error} accessibilityRole="alert">{error}</Text>
+        ) : people.length === 0 ? (
+          <Text style={[styles.hint, { marginTop: spacing.lg }]}>Belum ada karyawan untuk ditampilkan.</Text>
+        ) : grouped ? (
+          <>
+            <Text style={styles.section}>{m.label} per {group === 'company' ? 'PT' : 'departemen'}</Text>
+            <Text style={styles.hint}>{m.hint}</Text>
+            {shape === 'pie' ? (
+              <Donut unit={m.unit} parts={foldParts(groups.map((g) => ({ key: g.key, label: g.label, value: valueOf(g) })), chartColors, colors.muted)} />
+            ) : (
+              <RankBars
+                max={m.percent ? 100 : undefined}
+                rows={[...groups].sort((a, b) => valueOf(b) - valueOf(a)).map((g) => ({ key: g.key, label: g.label, value: valueOf(g), text: textOf(g) }))}
+              />
+            )}
+          </>
+        ) : group === 'month' ? (
+          <>
+            <Text style={styles.section}>Kehadiran {shape === 'pie' && shownMonth ? monthName(shownMonth.month, true) : 'per bulan'}</Text>
+            {shape === 'pie' ? (
+              <>
+                <Choices
+                  label="Bulan"
+                  options={months.map((x) => ({ value: x.month, label: monthName(x.month) }))}
+                  value={shownMonth?.month || ''}
+                  onChange={setMonth}
+                />
+                {shownMonth && <Donut unit="hari kerja" parts={statusParts(shownMonth)} />}
+              </>
+            ) : (
+              <StackedColumns
+                columns={months.map((x) => ({ key: x.month, tick: monthName(x.month), name: monthName(x.month, true), parts: statusParts(x) }))}
+                hint="Ketuk batang untuk melihat angka per bulan."
+              />
+            )}
+          </>
+        ) : (
+          <>
+            <Text style={styles.section}>Kehadiran {range} hari terakhir</Text>
+            <View style={styles.figures}>
+              <Stats
+                items={[
+                  { label: 'Tingkat kehadiran', value: data.attendanceRate + '%' },
+                  { label: 'Telat', value: data.totals.telat, color: DAY_PALETTE.telat.bg },
+                  { label: 'Izin atau sakit', value: data.totals.izin, color: DAY_PALETTE.izin.bg },
+                  { label: 'Alpa', value: data.totals.alpha, color: DAY_PALETTE.absen.bg },
+                ]}
+              />
+            </View>
+            {shape === 'pie' ? (
+              <Donut unit="hari kerja" parts={statusParts(data.totals)} />
+            ) : (
+              <StackedColumns
+                columns={data.days.map((d, i) => ({
+                  key: d.date,
+                  tick: range <= 14 || i % 5 === 0 ? String(Number(d.date.slice(8))) : '',
+                  name: readableDates(d.date),
+                  parts: statusParts(d),
+                }))}
+                hint="Ketuk batang untuk melihat angka per hari."
+              />
+            )}
+          </>
+        )}
+      </Card>
+
+      {!loading && !error && people.length > 0 && (
+        <View style={styles.columns}>
+          <Card
+            style={styles.column}
+            title="Karyawan terbaik bulan ini"
+            subtitle="Tepat waktu menambah 3 poin, telat menambah 1 poin, alpa mengurangi 5 poin. Izin dan sakit tidak mengurangi."
+          >
+            {best.length === 0 ? (
               <Text style={styles.hint}>Belum ada kehadiran bulan ini.</Text>
             ) : (
-              month.map((x, i) => (
-                <View key={x.user.id} style={[styles.topItem, i === 0 && styles.champion]}>
-                  <Text style={[styles.topRank, x.rank <= 3 && { color: colors.primary }]}>{x.rank}</Text>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.topName} numberOfLines={1}>{x.user.fullName}</Text>
-                    <Text style={styles.topDept} numberOfLines={1}>
-                      {x.user.department || '-'} · {x.tepat} tepat · {x.telat} telat · {x.alpha} alpha
-                    </Text>
-                  </View>
-                  <Text style={[styles.topCount, { color: colors.primary, fontVariant: ['tabular-nums'] }]}>{x.score} poin</Text>
-                </View>
+              best.map((x) => (
+                <PersonRow
+                  key={x.user.id}
+                  rank={x.rank}
+                  user={x.user}
+                  value={x.score + ' poin'}
+                  detail={`${x.tepat} tepat waktu, ${x.telat} telat, ${x.alpha} alpa`}
+                  withCompany={isSuper}
+                />
               ))
             )}
-          </View>
-
-          {/* Karyawan perlu perhatian */}
-          <View style={styles.topRow}>
-            <TopList title="Paling sering telat" items={data.topTelat} unit="x telat" color={DAY_PALETTE.telat.bg} />
-            <TopList title="Paling sering alpha" items={data.topAlpha} unit="hari alpha" color={DAY_PALETTE.absen.bg} />
-          </View>
+          </Card>
+          <Card style={styles.column} title="Perlu perhatian" subtitle={`Dalam ${range} hari terakhir.`}>
+            <TopList title="Paling sering telat" items={data.topTelat} unit="kali" withCompany={isSuper} />
+            <TopList title="Paling sering alpa" items={data.topAlpha} unit="hari" withCompany={isSuper} />
+          </Card>
         </View>
       )}
-    </Card>
+    </>
   );
 };
 
-const Kpi: React.FC<{ label: string; value: string; color: string }> = ({ label, value, color }) => (
-  <View style={styles.kpi}>
-    <View style={[styles.kpiBar, { backgroundColor: color }]} />
-    <Text style={styles.kpiLabel}>{label}</Text>
-    <Text style={[styles.kpiValue, { color }]}>{value}</Text>
+const PersonRow: React.FC<{ rank: number; user: UserProfile; value: string; detail?: string; withCompany: boolean }> = ({ rank, user, value, detail, withCompany }) => (
+  <View style={styles.person}>
+    <Text style={styles.rank}>{rank}</Text>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text style={styles.name} numberOfLines={1}>{user.fullName}</Text>
+      <Text style={styles.detail}>{[withCompany ? user.companyName : null, deptOf(user), detail].filter(Boolean).join(', ')}</Text>
+    </View>
+    <Text style={styles.value}>{value}</Text>
   </View>
 );
 
-const TopList: React.FC<{ title: string; items: Array<{ user: UserProfile; count: number }>; unit: string; color: string }> = ({
-  title, items, unit, color,
-}) => (
-  <View style={styles.topBox}>
-    <Text style={styles.section}>{title}</Text>
+const TopList: React.FC<{ title: string; items: Array<{ user: UserProfile; count: number }>; unit: string; withCompany: boolean }> = ({ title, items, unit, withCompany }) => (
+  <View style={{ marginBottom: spacing.lg }}>
+    <Text style={[styles.section, { marginTop: 0 }]}>{title}</Text>
     {items.length === 0 ? (
-      <Text style={styles.hint}>Tidak ada. Bagus.</Text>
+      <Text style={styles.hint}>Tidak ada di rentang ini.</Text>
     ) : (
-      items.map((x, i) => (
-        <View key={x.user.id} style={styles.topItem}>
-          <Text style={styles.topRank}>{i + 1}</Text>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={styles.topName} numberOfLines={1}>{x.user.fullName}</Text>
-            <Text style={styles.topDept} numberOfLines={1}>{x.user.department || '-'}</Text>
-          </View>
-          <Text style={[styles.topCount, { color }]}>{x.count} {unit}</Text>
-        </View>
-      ))
+      items.map((x, i) => <PersonRow key={x.user.id} rank={i + 1} user={x.user} value={x.count + ' ' + unit} withCompany={withCompany} />)
     )}
   </View>
 );
 
 const styles = StyleSheet.create({
-  error: { color: colors.danger, fontSize: fontSize.xs, fontWeight: '600' },
-  rangeRow: { flexDirection: 'row', gap: 4 },
-  rangeChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: colors.border },
-  rangeChipOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  rangeText: { fontSize: 11, fontWeight: '700', color: colors.ink },
-  kpiRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  kpi: {
-    flexGrow: 1, flexBasis: '22%', minWidth: 120, overflow: 'hidden', padding: 10, paddingTop: 12,
-    borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderMuted, backgroundColor: colors.surfaceSoft,
-  },
-  kpiBar: { position: 'absolute', left: 0, right: 0, top: 0, height: 3 },
-  kpiLabel: { fontSize: 11, fontWeight: '600', color: colors.muted },
-  kpiValue: { fontSize: 22, fontWeight: '800', marginTop: 2, fontVariant: ['tabular-nums'] },
-  section: { fontSize: fontSize.sm, fontWeight: '800', color: colors.ink, marginBottom: 4 },
-  hint: { fontSize: 11, color: colors.muted, marginBottom: 6 },
-  chart: { flexDirection: 'row', alignItems: 'flex-end', height: CHART_H + 18, gap: 2, borderBottomWidth: 1, borderBottomColor: colors.border },
-  barCol: { flex: 1, alignItems: 'center', justifyContent: 'flex-end', height: '100%' },
-  barStack: { width: '100%', maxWidth: 22, borderTopLeftRadius: 3, borderTopRightRadius: 3, overflow: 'hidden', minHeight: 2, backgroundColor: colors.surfaceMuted },
-  barHover: { opacity: 0.75 },
-  barLabel: { fontSize: 9, color: colors.faint, height: 14, marginTop: 2, fontVariant: ['tabular-nums'] },
-  legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 8 },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  legendDot: { width: 9, height: 9, borderRadius: 2 },
-  legendText: { fontSize: 11, color: colors.muted, fontWeight: '600' },
-  hRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
-  hLabel: { width: 96, fontSize: fontSize.xs, fontWeight: '700', color: colors.ink },
-  hTrack: { flex: 1, height: 12, borderRadius: 6, backgroundColor: colors.surfaceSoft, overflow: 'hidden' },
-  hBar: { height: '100%', borderRadius: 6 },
-  hValue: { width: 72, textAlign: 'right', fontSize: 11, fontWeight: '700', color: colors.ink, fontVariant: ['tabular-nums'] },
-  topRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  topBox: { flexGrow: 1, flexBasis: 240, borderWidth: 1, borderColor: colors.borderMuted, borderRadius: radius.md, padding: 10 },
-  topItem: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.surfaceSoft },
-  champion: { backgroundColor: colors.primarySoft, borderRadius: radius.md, paddingHorizontal: 6 },
-  topRank: { width: 18, fontSize: fontSize.xs, fontWeight: '800', color: colors.muted, textAlign: 'center' },
-  topName: { fontSize: fontSize.sm, fontWeight: '700', color: colors.ink },
-  topDept: { fontSize: 11, color: colors.muted },
-  topCount: { fontSize: 11, fontWeight: '800' },
+  error: { color: colors.dangerInk, fontSize: fontSize.sm, lineHeight: 22, marginTop: spacing.lg },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  pickers: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: spacing.md, marginTop: spacing.md, zIndex: 10 },
+  picker: { flexGrow: 1, flexBasis: 240, maxWidth: 360 },
+  label: { fontSize: fontSize.sm, fontWeight: '500', color: colors.ink, marginBottom: spacing.xs },
+  section: { fontSize: fontSize.md, fontWeight: '600', color: colors.ink, marginTop: spacing.xl, marginBottom: spacing.xs },
+  hint: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22, marginBottom: spacing.sm },
+  figures: { marginTop: spacing.xs, marginBottom: spacing.xl },
+  columns: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', columnGap: spacing.lg },
+  column: { flexGrow: 1, flexShrink: 1, flexBasis: 320, minWidth: 0 },
+  person: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.border },
+  rank: { width: 22, fontSize: fontSize.sm, color: colors.muted, fontVariant: ['tabular-nums'] },
+  name: { fontSize: fontSize.sm, fontWeight: '600', color: colors.ink },
+  detail: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 21 },
+  value: { fontSize: fontSize.sm, fontWeight: '600', color: colors.ink, fontVariant: ['tabular-nums'] },
 });

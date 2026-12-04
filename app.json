@@ -53,7 +53,44 @@
           }
         }
       ],
-      "expo-font"
+      [
+        "expo-font",
+        {
+          "android": {
+            "fonts": [
+              {
+                "fontFamily": "Atkinson Hyperlegible Next",
+                "fontDefinitions": [
+                  {
+                    "path": "./public/fonts/AtkinsonNext-400.ttf",
+                    "weight": 400
+                  },
+                  {
+                    "path": "./public/fonts/AtkinsonNext-500.ttf",
+                    "weight": 500
+                  },
+                  {
+                    "path": "./public/fonts/AtkinsonNext-600.ttf",
+                    "weight": 600
+                  },
+                  {
+                    "path": "./public/fonts/AtkinsonNext-700.ttf",
+                    "weight": 700
+                  }
+                ]
+              }
+            ]
+          },
+          "ios": {
+            "fonts": [
+              "./public/fonts/AtkinsonNext-400.ttf",
+              "./public/fonts/AtkinsonNext-500.ttf",
+              "./public/fonts/AtkinsonNext-600.ttf",
+              "./public/fonts/AtkinsonNext-700.ttf"
+            ]
+          }
+        }
+      ]
     ],
     "extra": {
       "eas": {

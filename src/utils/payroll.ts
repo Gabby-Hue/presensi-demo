@@ -254,8 +254,31 @@ export function buildPayroll(
 // ================= GAJI (rupiah bulat) =================
 export interface Salary {
   base: number;
-  allowance: number;
+  allowance: number; // tunjangan tetap
+  bpjs?: BpjsRates; // dipotong dari gaji karyawan ini tiap bulan
+  drafts?: Record<string, PayDraft>; // per bulan YYYY-MM: isian slip yang disimpan tapi belum final
 }
+
+export type Bpjs = 'kes' | 'jht' | 'jp';
+/** Persen bagian karyawan. Program yang tidak ada di sini tidak dipotong. */
+export type BpjsRates = Partial<Record<Bpjs, number>>;
+export const BPJS_KEYS: Bpjs[] = ['kes', 'jht', 'jp'];
+/** Tarif resmi bagian karyawan, dipakai sebagai isian awal. */
+export const DEFAULT_BPJS: Record<Bpjs, number> = { kes: 1, jht: 2, jp: 1 };
+
+// cap = gaji tertinggi yang dihitung.
+// shortcut: cap JP diganti BPJS tiap Maret (ini sejak Maret 2026), perbarui angkanya di sini.
+export const BPJS: Record<Bpjs, { name: string; cap: number }> = {
+  kes: { name: 'BPJS Kesehatan', cap: 12000000 },
+  jht: { name: 'BPJS Jaminan Hari Tua', cap: Infinity },
+  jp: { name: 'BPJS Jaminan Pensiun', cap: 11086300 },
+};
+export const percentText = (n: number) => String(n).replace('.', ',');
+export const calcBpjs = (s: Salary): (PayCut & { key: Bpjs; rate: number })[] =>
+  BPJS_KEYS.filter((key) => s.bpjs?.[key] !== undefined).map((key) => {
+    const rate = s.bpjs![key]!;
+    return { key, rate, label: `${BPJS[key].name} ${percentText(rate)}%`, amount: Math.round((Math.min(s.base + s.allowance, BPJS[key].cap) * rate) / 100) };
+  });
 
 export interface PayRules {
   alphaPerDay: number;
@@ -263,37 +286,84 @@ export interface PayRules {
   overtimePerHour: number;
 }
 
+const DIGITS = ['', 'satu', 'dua', 'tiga', 'empat', 'lima', 'enam', 'tujuh', 'delapan', 'sembilan', 'sepuluh', 'sebelas'];
+/** 5072000 -> 'Lima juta tujuh puluh dua ribu' */
+export function terbilang(total: number): string {
+  const say = (n: number): string => {
+    if (n < 12) return DIGITS[n];
+    if (n < 20) return say(n - 10) + ' belas';
+    if (n < 100) return say(Math.floor(n / 10)) + ' puluh ' + say(n % 10);
+    if (n < 200) return 'seratus ' + say(n - 100);
+    if (n < 1000) return say(Math.floor(n / 100)) + ' ratus ' + say(n % 100);
+    if (n < 2000) return 'seribu ' + say(n - 1000);
+    const [size, word] = n < 1e6 ? [1e3, 'ribu'] : n < 1e9 ? [1e6, 'juta'] : n < 1e12 ? [1e9, 'miliar'] : [1e12, 'triliun'];
+    return say(Math.floor(n / size)) + ' ' + word + ' ' + say(n % size);
+  };
+  const text = (say(Math.abs(Math.round(total))) || 'nol').replace(/ +/g, ' ').trim();
+  return (total < 0 ? 'Minus ' + text : text[0].toUpperCase() + text.slice(1));
+}
+
+export interface PayCut {
+  label: string;
+  amount: number;
+}
+
+/** Penyesuaian satu bulan. */
+export interface PayAdjustment {
+  adds: PayCut[]; // bonus, uang makan, dst
+  cuts: PayCut[]; // PPh 21, kasbon, dst
+}
+
+export interface PayDraft extends PayAdjustment {
+  note: string;
+}
+
 export interface PayAmounts extends Salary {
   overtime: number;
-  bonus: number;
+  bonus: number; // jumlah semua adds
   alphaCut: number;
   lateCut: number;
-  otherCut: number;
+  otherCut: number; // jumlah semua cuts
+  cuts: PayCut[]; // termasuk BPJS bagian karyawan
+  adds: PayCut[];
   total: number;
 }
 
-export function calcPay(row: PayrollRow, s: Salary, r: PayRules, adj = { bonus: 0, otherCut: 0 }): PayAmounts {
+const named = (list: PayCut[], fallback: string) =>
+  list.filter((c) => c.amount > 0).map((c) => ({ label: c.label.trim() || fallback, amount: c.amount }));
+const sum = (list: PayCut[]) => list.reduce((a, c) => a + c.amount, 0);
+
+/** Gaji diterima = (gaji pokok + tunjangan + lembur + tambahan) - (BPJS karyawan + alpa + telat + potongan lain). */
+export function calcPay(row: PayrollRow, s: Salary, r: PayRules, adj: PayAdjustment = { adds: [], cuts: [] }): PayAmounts {
   const overtime = Math.round(row.jamLembur * r.overtimePerHour);
   const alphaCut = row.alpha * r.alphaPerDay;
   const lateCut = row.terlambat * r.latePerEvent;
-  const { bonus, otherCut } = adj;
+  const adds = named(adj.adds, 'Pendapatan lain');
+  const cuts = [...named(calcBpjs(s), ''), ...named(adj.cuts, 'Potongan lain')];
+  const bonus = sum(adds);
+  const otherCut = sum(cuts);
   return {
-    base: s.base, allowance: s.allowance, overtime, bonus, alphaCut, lateCut, otherCut,
+    base: s.base, allowance: s.allowance, overtime, bonus, alphaCut, lateCut, otherCut, cuts, adds,
     total: s.base + s.allowance + overtime + bonus - alphaCut - lateCut - otherCut,
   };
 }
 
-/** Baris rincian gaji; potongan bernilai negatif, baris nol (selain gaji pokok) disembunyikan. */
-export const payLines = (p: PayAmounts, a: PayrollRow) =>
-  [
+/** Isi slip: pendapatan dan potongan (keduanya angka positif) beserta jumlahnya. Baris nol selain gaji pokok disembunyikan. */
+export function payLines(p: PayAmounts, a: PayrollRow) {
+  // slip lama hanya punya jumlahnya, tanpa rincian
+  const income = [
     { label: 'Gaji pokok', amount: p.base },
-    { label: 'Tunjangan', amount: p.allowance },
-    { label: 'Lembur (' + a.jamLembur + ' jam)', amount: p.overtime },
-    { label: 'Bonus', amount: p.bonus },
-    { label: 'Potongan alpa (' + a.alpha + ' hari)', amount: -p.alphaCut },
-    { label: 'Potongan telat (' + a.terlambat + ' kali)', amount: -p.lateCut },
-    { label: 'Potongan lain', amount: -p.otherCut },
+    { label: 'Tunjangan tetap', amount: p.allowance },
+    { label: 'Lembur, ' + String(a.jamLembur).replace('.', ',') + ' jam', amount: p.overtime },
+    ...(p.adds.length ? p.adds : [{ label: 'Bonus', amount: p.bonus }]),
   ].filter((l, i) => i === 0 || l.amount !== 0);
+  const cuts = [
+    { label: 'Alpa, ' + a.alpha + ' hari', amount: p.alphaCut },
+    { label: 'Telat, ' + a.terlambat + ' kali', amount: p.lateCut },
+    ...(p.cuts.length ? p.cuts : [{ label: 'Potongan lain', amount: p.otherCut }]),
+  ].filter((l) => l.amount !== 0);
+  return { income, cuts, incomeTotal: sum(income), cutTotal: sum(cuts) };
+}
 
 export const rupiah = (n: number) => (n < 0 ? '-' : '') + 'Rp ' + String(Math.abs(n)).replace(/\B(?=(\d{3})+$)/g, '.');
 

@@ -1,283 +1,274 @@
-import React, { useState } from 'react';
-import {
-  Image,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import { AttendanceRecord } from '../../types/attendance';
-import { Card } from '../ui/Card';
-import { Badge } from '../ui/Badge';
+// Papan kehadiran hari ini: satu baris per orang, cap masuk dan pulang pada sumbu jam yang sama.
+import React, { useMemo, useState } from 'react';
+import { StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { colors, fontSize, radius } from '../../theme';
+import { Text, TextInput, fieldBox } from '../ui/Text';
+import { AttendanceRecord, OfficeSettings, UserProfile } from '../../types/attendance';
+import { Badge } from '../ui/Badge';
+import { DayRail } from '../ui/DayRail';
+import { colors, fontSize, radius, spacing, touch } from '../../theme';
+import { Avatar } from '../ui/Avatar';
+import { DepartmentFilter } from '../ui/DepartmentFilter';
+import { deptName } from '../../utils/staff';
+import { clockWIB, railPos } from '../../utils/rail';
 
 interface AttendanceFeedProps {
   attendances: AttendanceRecord[];
+  employees: UserProfile[];
+  /** Karyawan yang libur shift hari ini. */
+  offIds: string[];
+  offices: OfficeSettings[];
   onSelectRecord: (record: AttendanceRecord) => void;
+  onSelectEmployee: (employee: UserProfile) => void;
 }
+
+type Filter = 'all' | 'none' | 'luring' | 'daring' | 'izin_sakit';
+
+interface Row {
+  id: string;
+  name: string;
+  detail: string;
+  employee?: UserProfile;
+  records: AttendanceRecord[];
+  clockIn?: AttendanceRecord;
+  clockOut?: AttendanceRecord;
+}
+
+const FILTERS: { key: Filter; label: string }[] = [
+  { key: 'all', label: 'Semua' },
+  { key: 'none', label: 'Belum absen' },
+  { key: 'luring', label: 'Di kantor' },
+  { key: 'daring', label: 'Di luar' },
+  { key: 'izin_sakit', label: 'Pengajuan' },
+];
+
+const isRequest = (r: AttendanceRecord) => r.type === 'izin_sakit' || r.sessionType === 'izin_sakit';
+const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
+
+const RequestStatus: React.FC<{ record: AttendanceRecord }> = ({ record }) => {
+  const kind = record.reason?.includes('[LEMBUR]') ? 'lembur' : record.reason?.includes('[TELAT') ? 'telat' : record.status === 'sakit' ? 'sakit' : 'izin';
+  const name = { lembur: 'Lembur', telat: 'Izin telat', sakit: 'Sakit', izin: 'Izin' }[kind];
+  if (record.approvalStatus === 'pending') return <Badge type="menunggu" label={`${name}, menunggu`} />;
+  if (record.approvalStatus === 'rejected') return <Badge type="ditolak" label={`${name}, ditolak`} />;
+  return <Badge type={kind} label={name} />;
+};
 
 export const AttendanceFeed: React.FC<AttendanceFeedProps> = ({
   attendances,
+  employees,
+  offIds,
+  offices,
   onSelectRecord,
+  onSelectEmployee,
 }) => {
-  const [filter, setFilter] = useState<'all' | 'luring' | 'daring' | 'izin_sakit'>('all');
+  const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
+  const [dept, setDept] = useState('');
+  const { width } = useWindowDimensions();
+  const wide = width >= 1000;
 
-  const filtered = attendances.filter((item) => {
-    const matchesFilter = filter === 'all' ? true : item.type === filter;
-    const matchesSearch =
-      item.userName.toLowerCase().includes(search.toLowerCase()) ||
-      item.userEmail.toLowerCase().includes(search.toLowerCase());
-    return matchesFilter && matchesSearch;
-  });
+  const rows = useMemo<Row[]>(() => {
+    const map = new Map<string, Row>();
+    employees.forEach((e) =>
+      map.set(e.id, { id: e.id, name: e.fullName, detail: deptName(e.department), employee: e, records: [] })
+    );
+    attendances.forEach((r) => {
+      if (!map.has(r.userId)) map.set(r.userId, { id: r.userId, name: r.userName, detail: r.userEmail, records: [] });
+      map.get(r.userId)!.records.push(r);
+    });
+    const list = Array.from(map.values());
+    list.forEach((row) => {
+      row.records.sort((a, b) => a.clockInTime.localeCompare(b.clockInTime));
+      row.clockIn = row.records.find((r) => !isRequest(r) && r.sessionType === 'masuk');
+      row.clockOut = row.records.find((r) => !isRequest(r) && r.sessionType === 'pulang');
+    });
+    // Yang belum absen di atas karena itu yang perlu ditindak; yang libur paling bawah.
+    const rank = (row: Row) => (row.records.length ? 1 : offIds.includes(row.id) ? 2 : 0);
+    return list.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  }, [attendances, employees, offIds]);
+
+  // Sumbu jam: jam kantor ditambah satu jam di tiap ujung, melebar bila ada cap di luar itu.
+  const hours = attendances.filter((r) => !isRequest(r)).map((r) => Number(clockWIB(r.clockInTime).slice(0, 2)));
+  const startH = Number((offices[0]?.workStartTime || '08:00').slice(0, 2));
+  const endH = Number((offices[0]?.workEndTime || '17:00').slice(0, 2));
+  const from = Math.max(0, Math.min(startH - 1, ...hours));
+  const to = Math.min(23, Math.max(endH + 1, startH + 2, ...hours.map((h) => h + 1)));
+  const axis = { start: hh(from), end: hh(to) };
+  const step = Math.ceil((to - from) / 5);
+  const ticks = Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, i) => hh(from + i * step));
+  const now = clockWIB(new Date().toISOString());
+
+  const matches = (row: Row, f: Filter) =>
+    f === 'all' ? true : f === 'none' ? row.records.length === 0 && !offIds.includes(row.id) : row.records.some((r) => r.type === f);
+
+  const q = search.trim().toLowerCase();
+  const inDept = rows.filter((row) => !dept || (row.employee && deptName(row.employee.department) === dept));
+  const visible = inDept.filter(
+    (row) => matches(row, filter) && (!q || row.name.toLowerCase().includes(q) || (row.employee?.email || row.detail).toLowerCase().includes(q))
+  );
 
   return (
-    <Card
-      title="Presensi"
-      icon="list"
-    >
-      <View style={styles.searchBox}>
-        <Feather name="search" size={16} color="#9CA3AF" style={styles.searchIcon} />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Cari nama..."
-          value={search}
-          onChangeText={setSearch}
-        />
-        {search.length > 0 && (
-          <TouchableOpacity onPress={() => setSearch('')}>
-            <Feather name="x-circle" size={16} color="#9CA3AF" />
-          </TouchableOpacity>
-        )}
-      </View>
-
-      <View style={styles.filterBar}>
-        <TouchableOpacity
-          onPress={() => setFilter('all')}
-          style={[styles.filterChip, filter === 'all' && styles.activeChip]}
-        >
-          <Text style={[styles.filterText, filter === 'all' && styles.activeFilterText]}>
-            Semua ({attendances.length})
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          onPress={() => setFilter('luring')}
-          style={[styles.filterChip, filter === 'luring' && styles.activeChip]}
-        >
-          <Text style={[styles.filterText, filter === 'luring' && styles.activeFilterText]}>
-            Kantor
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          onPress={() => setFilter('daring')}
-          style={[styles.filterChip, filter === 'daring' && styles.activeChip]}
-        >
-          <Text style={[styles.filterText, filter === 'daring' && styles.activeFilterText]}>
-            Rumah
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          onPress={() => setFilter('izin_sakit')}
-          style={[styles.filterChip, filter === 'izin_sakit' && styles.activeChip]}
-        >
-          <Text style={[styles.filterText, filter === 'izin_sakit' && styles.activeFilterText]}>
-            Izin
-          </Text>
-        </TouchableOpacity>
-      </View>
-
-      {filtered.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <Feather name="inbox" size={36} color={colors.faint} />
-          <Text style={styles.emptyText}>Belum ada data.</Text>
-        </View>
-      ) : (
-        filtered.map((item) => (
-          <TouchableOpacity
-            key={item.id}
-            activeOpacity={0.7}
-            onPress={() => onSelectRecord(item)}
-            style={styles.feedItem}
-          >
-            <View style={styles.itemLeft}>
-              {item.photoUrl ? (
-                <Image source={{ uri: item.photoUrl }} style={styles.thumbnail} />
-              ) : (
-                <View style={styles.thumbFallback}>
-                  <Text style={styles.thumbText}>
-                    {item.userName.substring(0, 2).toUpperCase()}
-                  </Text>
-                </View>
-              )}
-              <View style={{ flex: 1 }}>
-                <Text style={styles.empName}>{item.userName}</Text>
-                <Text style={styles.timeText}>
-                  {new Date(item.clockInTime).toLocaleTimeString('id-ID', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                  {item.officeName ? (
-                    <>
-                      {' • '}
-                      {item.officeColor ? <Text style={{ color: item.officeColor }}>● </Text> : null}
-                      {item.officeName}
-                    </>
-                  ) : ''}
+    <View style={styles.board}>
+      <View style={styles.tools}>
+        <View style={styles.filters}>
+          {FILTERS.map((f) => {
+            const on = filter === f.key;
+            return (
+              <TouchableOpacity
+                key={f.key}
+                onPress={() => setFilter(f.key)}
+                style={[styles.filter, on && styles.filterOn]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: on }}
+              >
+                <Text style={[styles.filterText, on && styles.filterTextOn]}>
+                  {f.label} {inDept.filter((r) => matches(r, f.key)).length}
                 </Text>
-              </View>
-            </View>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        <View style={styles.finders}>
+        <DepartmentFilter people={employees} value={dept} onChange={setDept} style={styles.finder} />
+        <View style={[styles.search, styles.finder]} {...fieldBox}>
+          <Feather name="search" size={18} color={colors.muted} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Cari nama"
+            placeholderTextColor={colors.muted}
+            accessibilityLabel="Cari nama karyawan"
+            value={search}
+            onChangeText={setSearch}
+          />
+          {search.length > 0 && (
+            <TouchableOpacity onPress={() => setSearch('')} hitSlop={12} accessibilityRole="button" accessibilityLabel="Hapus pencarian">
+              <Feather name="x" size={18} color={colors.muted} />
+            </TouchableOpacity>
+          )}
+        </View>
+        </View>
+      </View>
 
-            <View style={styles.itemRight}>
-              {item.reason && item.reason.includes('[LEMBUR]') ? (
-                item.approvalStatus === 'pending' ? (
-                  <Badge type="menunggu" size="sm" label="Lembur (Menunggu)" />
-                ) : item.approvalStatus === 'rejected' ? (
-                  <Badge type="ditolak" size="sm" label="Lembur (Ditolak)" />
-                ) : (
-                  <Badge type="lembur" size="sm" />
-                )
-              ) : item.reason && item.reason.includes('[TELAT') ? (
-                item.approvalStatus === 'pending' ? (
-                  <Badge type="menunggu" size="sm" label="Telat (Menunggu)" />
-                ) : item.approvalStatus === 'rejected' ? (
-                  <Badge type="ditolak" size="sm" label="Telat (Ditolak)" />
-                ) : (
-                  <Badge type="telat" size="sm" />
-                )
-              ) : item.type === 'izin_sakit' && item.approvalStatus === 'pending' ? (
-                <Badge type="menunggu" size="sm" />
-              ) : item.type === 'izin_sakit' && item.approvalStatus === 'rejected' ? (
-                <Badge type="ditolak" size="sm" />
-              ) : (
-                <Badge type={item.type} size="sm" />
-              )}
-              <Feather name="chevron-right" size={16} color={colors.faint} style={{ marginTop: 4 }} />
-            </View>
-          </TouchableOpacity>
-        ))
+      {wide && visible.length > 0 && (
+        <View style={styles.axisRow}>
+          <View style={styles.who} />
+          <View style={styles.axis}>
+            {ticks.map((t) => (
+              <Text key={t} style={[styles.tick, { left: `${railPos(t, axis.start, axis.end) * 100}%` }]}>{t}</Text>
+            ))}
+          </View>
+          <View style={styles.result} />
+        </View>
       )}
-    </Card>
+
+      {visible.length === 0 ? (
+        <Text style={styles.empty}>
+          {q
+            ? `Tidak ada nama yang cocok dengan "${search.trim()}".`
+            : filter === 'none'
+            ? 'Semua karyawan sudah absen hari ini.'
+            : 'Belum ada data untuk pilihan ini.'}
+        </Text>
+      ) : (
+        visible.map((row) => {
+          const photo = row.clockIn?.photoUrl || row.records[0]?.photoUrl;
+          const place = row.clockIn ? (row.clockIn.type === 'daring' ? 'Di luar kantor' : row.clockIn.officeName) : undefined;
+          const rail = row.clockIn ? (
+            <DayRail
+              compact
+              {...axis}
+              now={now}
+              clockIn={clockWIB(row.clockIn.clockInTime)}
+              clockOut={row.clockOut ? clockWIB(row.clockOut.clockInTime) : undefined}
+            />
+          ) : null;
+          return (
+            <View key={row.id} style={[styles.row, wide && styles.rowWide]}>
+              <View style={styles.rowTop}>
+                <TouchableOpacity
+                  activeOpacity={0.7}
+                  disabled={!row.employee}
+                  onPress={() => row.employee && onSelectEmployee(row.employee)}
+                  style={[styles.who, !wide && styles.whoNarrow]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Rekap ${row.name}`}
+                >
+                  <Avatar name={row.name} url={photo} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.name} numberOfLines={1}>{row.name}</Text>
+                    <Text style={styles.detail} numberOfLines={1}>{place ? `${row.detail}, ${place}` : row.detail}</Text>
+                  </View>
+                </TouchableOpacity>
+                {wide && <View style={{ flex: 1 }}>{rail || <View style={styles.railEmpty} />}</View>}
+                <View style={styles.result}>
+                  {row.records.length === 0 && (
+                    <Badge type="belum_absen" label={offIds.includes(row.id) ? 'Libur' : 'Belum absen'} />
+                  )}
+                  {row.records.map((r) => (
+                    <TouchableOpacity
+                      key={r.id}
+                      onPress={() => onSelectRecord(r)}
+                      hitSlop={6}
+                      style={styles.record}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Lihat bukti ${row.name}`}
+                    >
+                      {isRequest(r) ? (
+                        <RequestStatus record={r} />
+                      ) : (
+                        <Text style={styles.time}>
+                          {r.sessionType === 'pulang' ? 'Pulang' : 'Masuk'} <Text style={styles.timeValue}>{clockWIB(r.clockInTime)}</Text>
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+              {!wide && rail}
+            </View>
+          );
+        })
+      )}
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  searchBox: {
+  board: { backgroundColor: colors.surface, borderRadius: radius.lg, paddingHorizontal: spacing.lg, paddingBottom: spacing.sm, marginBottom: spacing.lg },
+  tools: { gap: spacing.sm, paddingVertical: spacing.sm },
+  // Turun baris kalau tidak muat, jangan digulir ke samping: pilihan yang terpotong tidak terlihat
+  filters: { flexDirection: 'row', flexWrap: 'wrap' },
+  finders: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  finder: { width: 'auto', flexGrow: 1, flexShrink: 1, flexBasis: 240 },
+  filter: { minHeight: 44, justifyContent: 'center', marginRight: spacing.lg, borderBottomWidth: 3, borderBottomColor: 'transparent' },
+  filterOn: { borderBottomColor: colors.primary },
+  filterText: { fontSize: fontSize.sm, fontWeight: '500', color: colors.muted, fontVariant: ['tabular-nums'] },
+  filterTextOn: { color: colors.primaryDark, fontWeight: '600' },
+  search: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.background,
+    gap: 8,
+    minHeight: touch.inputMinHeight,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.muted,
     borderRadius: radius.md,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginBottom: 12,
-    minHeight: 56,
   },
-  searchIcon: {
-    marginRight: 8,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: fontSize.sm,
-    color: colors.ink,
-  },
-  filterBar: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    rowGap: 8,
-    marginBottom: 14,
-  },
-  filterChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: radius.sm,
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginRight: 6,
-  },
-  activeChip: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primaryDark,
-  },
-  filterText: {
-    fontSize: fontSize.xs,
-    fontWeight: '700',
-    color: colors.muted,
-  },
-  activeFilterText: {
-    color: '#FFFFFF',
-  },
-  emptyBox: {
-    alignItems: 'center',
-    paddingVertical: 24,
-  },
-  emptyText: {
-    fontSize: fontSize.xs,
-    color: colors.faint,
-    marginTop: 8,
-  },
-  feedItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  itemLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    marginRight: 10,
-  },
-  thumbnail: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.md,
-    marginRight: 10,
-    borderWidth: 1.5,
-    borderColor: colors.primaryBorder,
-    backgroundColor: colors.surfaceSoft,
-  },
-  thumbFallback: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.md,
-    backgroundColor: colors.primarySoft,
-    borderWidth: 1.5,
-    borderColor: colors.primaryBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-  },
-  thumbText: {
-    color: colors.primary,
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  empName: {
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  timeText: {
-    fontSize: fontSize.xs,
-    color: colors.muted,
-    marginTop: 2,
-  },
-  reasonText: {
-    fontSize: fontSize.xs,
-    color: colors.muted,
-    fontStyle: 'italic',
-    marginTop: 2,
-  },
-  itemRight: {
-    alignItems: 'flex-end',
-  },
+  searchInput: { flex: 1, minWidth: 0, fontSize: fontSize.sm, color: colors.ink, paddingVertical: 8 },
+  axisRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg, height: 28 },
+  axis: { flex: 1, height: 20, marginHorizontal: 9 },
+  tick: { position: 'absolute', width: 48, marginLeft: -24, textAlign: 'center', fontSize: fontSize.xs, color: colors.muted, fontVariant: ['tabular-nums'] },
+  row: { borderTopWidth: 1, borderTopColor: colors.border, paddingVertical: 12, gap: 6 },
+  rowWide: { paddingVertical: 8 },
+  rowTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
+  who: { flexDirection: 'row', alignItems: 'center', gap: 12, width: 270, minWidth: 0 },
+  whoNarrow: { width: 'auto', flex: 1 },
+  name: { fontSize: fontSize.sm, fontWeight: '600', color: colors.ink },
+  detail: { fontSize: fontSize.xs, color: colors.muted, marginTop: 2 },
+  railEmpty: { height: 6, borderRadius: 3, marginHorizontal: 9, backgroundColor: colors.surfaceSoft },
+  result: { minWidth: 110, alignItems: 'flex-end' },
+  record: { minHeight: 26, justifyContent: 'center' },
+  time: { fontSize: fontSize.sm, color: colors.muted },
+  timeValue: { fontWeight: '600', color: colors.ink, fontVariant: ['tabular-nums'] },
+  empty: { fontSize: fontSize.sm, color: colors.muted, paddingVertical: spacing.xl },
 });

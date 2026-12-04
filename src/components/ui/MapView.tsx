@@ -19,6 +19,8 @@ interface MapViewProps {
   activeOfficeId?: string | null;
   /** Warna lingkaran + penanda utama (default biru). */
   mainColor?: string;
+  /** Titik absen yang sudah tercatat. Bila diisi, posisi pengguna tidak digambar. */
+  points?: { lat: number; lng: number; label: string; color: string }[];
   height?: number;
   interactivePicker?: boolean;
   onLocationSelect?: (lat: number, lng: number) => void;
@@ -33,6 +35,7 @@ export const MapView: React.FC<MapViewProps> = ({
   offices,
   activeOfficeId,
   mainColor,
+  points,
   height = 220,
   interactivePicker = false,
   onLocationSelect,
@@ -89,10 +92,10 @@ export const MapView: React.FC<MapViewProps> = ({
 
   const rawSpots = (offices && offices.length > 0
     ? offices
-    : [{ id: 'single', officeName: 'Titik Kantor', latitude: officeLat, longitude: officeLng, radiusMeters }]
+    : [{ id: 'single', officeName: 'Titik kantor', latitude: officeLat, longitude: officeLng, radiusMeters }]
   ).map((o) => ({
     id: String(o.id),
-    name: o.officeName.replace(/'/g, ''),
+    name: o.officeName.replace(/['"<>&]/g, ''),
     lat: Number(o.latitude),
     lng: Number(o.longitude),
     rad: Number(o.radiusMeters),
@@ -119,6 +122,7 @@ export const MapView: React.FC<MapViewProps> = ({
   });
 
   const spotsJson = JSON.stringify(spots);
+  const pointsJson = JSON.stringify(points || null);
   const activeIdJson = JSON.stringify(activeOfficeId ?? null);
 
   const htmlContent = `
@@ -130,8 +134,8 @@ export const MapView: React.FC<MapViewProps> = ({
         <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
         <style>
           html, body, #map { height: 100%; width: 100%; margin: 0; padding: 0; background: #F8FAFC; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-          .leaflet-control-attribution { font-size: 9px !important; background: rgba(255,255,255,0.8) !important; padding: 2px 6px !important; }
-          ${interactivePicker ? '' : '.leaflet-control-zoom, .leaflet-control-attribution, #zoom-badge { display: none !important; }'}
+          .leaflet-control-attribution { font-size: 11px !important; background: rgba(255,255,255,0.8) !important; padding: 2px 6px !important; }
+          ${interactivePicker ? '' : '.leaflet-control-zoom, .leaflet-control-attribution { display: none !important; }'}
           .leaflet-bar { border-radius: 8px !important; box-shadow: 0 2px 6px rgba(15,23,42,0.18) !important; border: 1px solid #E2E8F0 !important; overflow: hidden; }
           .leaflet-bar a { background-color: #FFFFFF !important; color: #1E293B !important; width: 32px !important; height: 32px !important; line-height: 32px !important; font-size: 16px !important; font-weight: bold !important; }
           .leaflet-bar a:hover { background-color: #F1F5F9 !important; }
@@ -255,27 +259,12 @@ export const MapView: React.FC<MapViewProps> = ({
             animation: radar-pulse 1.8s ease-out infinite;
             pointer-events: none;
           }
-          
-          .zoom-hud-badge {
-            position: absolute;
-            bottom: 12px;
-            right: 12px;
-            z-index: 1000;
-            background: rgba(255, 255, 255, 0.92);
-            backdrop-filter: blur(4px);
-            padding: 4px 8px;
-            border-radius: 6px;
-            font-size: 11px;
-            font-weight: 700;
-            color: #334155;
-            border: 1px solid #CBD5E1;
-            pointer-events: none;
-          }
+
+          @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
         </style>
       </head>
       <body>
         <div id="map"></div>
-        <div id="zoom-badge" class="zoom-hud-badge">Zoom: 17x</div>
         <script>
           var oLat = Number(${officeLat}) || -7.23707;
           var oLng = Number(${officeLng}) || 112.6346;
@@ -283,6 +272,7 @@ export const MapView: React.FC<MapViewProps> = ({
           var uLng = Number(${userLng}) || oLng;
           var rad = Number(${radiusMeters}) || 150;
           var spots = ${spotsJson};
+          var points = ${pointsJson};
           var activeId = ${activeIdJson};
           var mainC = '${main}';
           var isPicker = ${interactivePicker ? 'true' : 'false'};
@@ -292,7 +282,7 @@ export const MapView: React.FC<MapViewProps> = ({
             zoomControl: true,
             minZoom: 3,
             maxZoom: 21,
-            scrollWheelZoom: true,
+            scrollWheelZoom: !points,
             touchZoom: true,
             doubleClickZoom: true
           }).setView([oLat, oLng], 17);
@@ -306,11 +296,6 @@ export const MapView: React.FC<MapViewProps> = ({
           }).addTo(map);
 
           // Update HUD zoom indicator
-          var zoomBadge = document.getElementById('zoom-badge');
-          map.on('zoomend', function() {
-            if (zoomBadge) zoomBadge.innerText = 'Zoom: ' + map.getZoom() + 'x';
-          });
-          zoomBadge.innerText = 'Zoom: ' + map.getZoom() + 'x';
 
           // Geofence Circle untuk titik yang sedang aktif / diedit
           var targetCircle = L.circle([oLat, oLng], {
@@ -358,7 +343,7 @@ export const MapView: React.FC<MapViewProps> = ({
           // Selalu gunakan Pin Navigasi GPS modern berbentuk tetesan air (seperti Google Maps)
           var targetIcon = L.divIcon({
             className: 'nav-pin-marker-wrap',
-            html: createNavPinHtml(mainC, isPicker, isPicker ? 'Geser / Ketuk Peta' : ''),
+            html: createNavPinHtml(mainC, isPicker, ''),
             iconSize: [34, 44],
             iconAnchor: [17, 44],
             popupAnchor: [0, -44]
@@ -370,7 +355,7 @@ export const MapView: React.FC<MapViewProps> = ({
             zIndexOffset: 1000
           }).addTo(map);
 
-          targetMarker.bindPopup("<b>" + (isPicker ? "Titik Kantor (Geser Pin atau Ketuk Peta)" : "Titik Kantor Utama") + "</b>");
+          targetMarker.bindPopup("<b>" + "Titik kantor" + "</b>");
 
           // Fitur Drag & Drop Realtime Titik Lokasi Kantor (Hanya saat mode edit aktif)
           if (isPicker) {
@@ -426,7 +411,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
               // Marker spot kantor lain (Titik Bulat Bersih)
               var sm = L.marker([lat, lng], { icon: spotIcon(sc) }).addTo(map);
-              sm.bindTooltip(s.name + (s.isStacked ? " (Posisi berdekatan)" : ""), { permanent: false, direction: 'top' });
+              sm.bindTooltip(s.name + (s.isStacked ? " (posisi berdekatan)" : ""), { permanent: false, direction: 'top' });
               
               sm.on('click', function() {
                 map.flyTo([lat, lng], 19, { animate: true, duration: 0.8 });
@@ -436,7 +421,11 @@ export const MapView: React.FC<MapViewProps> = ({
 
           // User Marker (Animated Pulsing Radar Point)
           var userMarker = null;
-          if (!isPicker || (Math.abs(uLat - oLat) > 0.0001 || Math.abs(uLng - oLng) > 0.0001)) {
+          if (points) {
+            points.forEach(function(p) {
+              L.circleMarker([p.lat, p.lng], { radius: 8, color: '#FFFFFF', weight: 3, fillColor: p.color, fillOpacity: 1 }).addTo(map).bindTooltip(p.label, { permanent: points.length < 3, direction: p.label === 'Pulang' ? 'left' : 'right', offset: [p.label === 'Pulang' ? -8 : 8, 0] });
+            });
+          } else if (!isPicker || (Math.abs(uLat - oLat) > 0.0001 || Math.abs(uLng - oLng) > 0.0001)) {
             var userIcon = L.divIcon({
               className: 'user-marker-wrapper',
               html: '<div class="user-location-marker">' +
@@ -449,7 +438,7 @@ export const MapView: React.FC<MapViewProps> = ({
               popupAnchor: [0, -19]
             });
             userMarker = L.marker([uLat, uLng], { icon: userIcon, zIndexOffset: 500 }).addTo(map);
-            userMarker.bindPopup("<b>Posisi Anda Saat Ini</b><br>" + uLat.toFixed(6) + ", " + uLng.toFixed(6));
+            userMarker.bindPopup("<b>Posisi Anda saat ini</b><br>" + uLat.toFixed(6) + ", " + uLng.toFixed(6));
           }
 
           // Klik peta hanya boleh memindahkan titik saat mode edit (isPicker) aktif
@@ -482,7 +471,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
                   var newIcon = L.divIcon({
                     className: 'nav-pin-marker-wrap',
-                    html: createNavPinHtml(nColor, isPicker, isPicker ? 'Geser / Ketuk Peta' : ''),
+                    html: createNavPinHtml(nColor, isPicker, ''),
                     iconSize: [34, 44],
                     iconAnchor: [17, 44],
                     popupAnchor: [0, -44]
@@ -514,7 +503,9 @@ export const MapView: React.FC<MapViewProps> = ({
 
           // Otomatis fokus kamera yang pintar
           try {
-            if (isPicker) {
+            if (points) {
+              map.fitBounds(targetCircle.getBounds().extend(points.map(function(p) { return [p.lat, p.lng]; })), { padding: [16, 16], animate: false });
+            } else if (isPicker) {
               // Mode edit admin: fokus langsung ke kantor yang sedang diedit
               map.setView([oLat, oLng], 17);
             } else {
@@ -529,7 +520,7 @@ export const MapView: React.FC<MapViewProps> = ({
     </html>
   `;
 
-  const stableHtml = useMemo(() => htmlContent, [spotsJson, activeIdJson, interactivePicker]);
+  const stableHtml = useMemo(() => htmlContent, [spotsJson, activeIdJson, pointsJson, interactivePicker]);
 
   if (Platform.OS === 'web') {
     return (

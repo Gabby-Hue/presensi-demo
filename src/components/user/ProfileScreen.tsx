@@ -1,21 +1,18 @@
-// PresensiPro UI · User Profile Screen
-// Clean circular avatar with camera/gallery image picker, refined layout, and device info.
-
+// Profil: data diri, perangkat, slip gaji, dan keluar.
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Image,
   Modal,
   Platform,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   TouchableWithoutFeedback,
   View,
+  useWindowDimensions,
 } from 'react-native';
+import { Text, TextInput } from '../ui/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
@@ -24,8 +21,10 @@ import { getDeviceInfo } from '../../services/deviceService';
 import { StorageService } from '../../services/storageService';
 import { AttendanceService } from '../../services/attendanceService';
 import { succeed, fail, select, tap } from '../../services/feedbackService';
-import { colors, fontSize, radius, spacing } from '../../theme';
-import { getInitials } from '../../utils/dates';
+import { colors, fontSize, radius, spacing, touch } from '../../theme';
+import { Avatar } from '../ui/Avatar';
+import { Button } from '../ui/Button';
+import { Card } from '../ui/Card';
 import { CameraModal } from './CameraModal';
 import { PayslipList } from './PayslipList';
 
@@ -62,11 +61,11 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     const phone = info.phoneNumber.trim();
     if (birth && (!/^\d{4}-\d{2}-\d{2}$/.test(birth) || isNaN(Date.parse(birth)) || birth > new Date().toISOString().slice(0, 10))) {
       fail();
-      return Alert.alert('Tanggal lahir tidak valid', 'Gunakan format TTTT-BB-HH, contoh 1999-08-17.');
+      return Alert.alert('Tanggal lahir tidak valid', 'Tulis tahun, bulan, lalu tanggal, contoh 1999-08-17.');
     }
     if (phone && !/^\+?[0-9 -]{8,16}$/.test(phone)) {
       fail();
-      return Alert.alert('No. HP tidak valid', 'Isi 8-16 digit angka, contoh 081234567890.');
+      return Alert.alert('Nomor HP tidak valid', 'Isi 8 sampai 16 angka, contoh 081234567890.');
     }
     setSavingInfo(true);
     const res = await AttendanceService.updatePersonalInfo(user.id, {
@@ -87,30 +86,30 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   const isAdminRole = user.role === 'admin' || user.role === 'superadmin';
   const [deviceModel, setDeviceModel] = useState<string>(
-    isAdminRole ? 'Bebas Perangkat (Multi-Device)' : (user.deviceModel || 'Belum terkunci')
+    isAdminRole ? 'Semua perangkat' : (user.deviceModel || 'Belum terdaftar')
   );
   const [deviceId, setDeviceId] = useState<string>(isAdminRole ? '-' : (user.deviceId || '-'));
   const [deviceNote, setDeviceNote] = useState<string>(
     isAdminRole
-      ? 'Akun Admin/Superadmin tidak dikunci perangkat: bebas masuk dari PC, laptop, atau HP mana pun.'
+      ? 'Akun admin bisa masuk dari komputer, laptop, atau HP mana pun.'
       : user.deviceModel || user.deviceId
-        ? 'Perangkat resmi: akun terkunci di perangkat ini.'
-        : 'Belum ada perangkat terkunci.'
+        ? 'Akun Anda hanya bisa dipakai di perangkat ini.'
+        : 'Belum ada perangkat yang terdaftar.'
   );
 
   useEffect(() => {
     let isMounted = true;
     if (isAdminRole) {
-      setDeviceModel('Bebas Perangkat (Multi-Device)');
+      setDeviceModel('Semua perangkat');
       setDeviceId('-');
-      setDeviceNote('Akun Admin/Superadmin tidak dikunci perangkat: bebas masuk dari PC, laptop, atau HP mana pun.');
+      setDeviceNote('Akun admin bisa masuk dari komputer, laptop, atau HP mana pun.');
       return;
     }
 
     if (user.deviceModel || user.deviceId) {
       setDeviceModel(user.deviceModel || '-');
       setDeviceId(user.deviceId || '-');
-      setDeviceNote('Perangkat resmi: akun terkunci di perangkat ini.');
+      setDeviceNote('Akun Anda hanya bisa dipakai di perangkat ini.');
       return () => {
         isMounted = false;
       };
@@ -120,7 +119,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       if (isMounted) {
         setDeviceModel(info.modelName);
         setDeviceId(info.deviceId);
-        setDeviceNote('Belum terkunci: HP ini dikunci otomatis saat login berikutnya.');
+        setDeviceNote('Perangkat ini akan didaftarkan otomatis saat Anda masuk berikutnya.');
       }
     });
     return () => {
@@ -207,193 +206,130 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       Alert.alert('Berhasil', 'Foto profil Anda berhasil diperbarui.');
     } catch (e: any) {
       fail();
-      Alert.alert('Gagal Unggah', e?.message || 'Terjadi kesalahan saat mengunggah foto.');
+      Alert.alert('Gagal mengunggah', e?.message || 'Terjadi kesalahan saat mengunggah foto.');
     } finally {
       setUploadingAvatar(false);
     }
   };
 
-  const departmentName = user.department || 'General';
-  const initials = getInitials(user.fullName);
+  const openPhotoPicker = () => {
+    tap();
+    setPhotoPickerModal(true);
+  };
 
+  const isWide = useWindowDimensions().width >= 900;
   const ContainerComp = isBottomSheet ? View : SafeAreaView;
   const containerProps = isBottomSheet ? { style: { flex: 1, backgroundColor: colors.surface } } : { style: styles.container, edges: ['top', 'bottom', 'left', 'right'] as any };
 
   return (
     <ContainerComp {...containerProps}>
-      {/* Top Navigation Bar — hanya jika bukan bottom sheet */}
+      {/* Bilah atas hanya jika bukan bottom sheet */}
       {!isBottomSheet && (
         <View style={styles.topNav}>
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={onBack}
-            style={styles.backBtn}
-            hitSlop={12}
-          >
-            <Feather name="arrow-left" size={20} color={colors.ink} />
+          <TouchableOpacity activeOpacity={0.7} onPress={onBack} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Kembali">
+            <Feather name="arrow-left" size={22} color={colors.ink} />
           </TouchableOpacity>
-          <Text style={styles.navTitle}>Profil Pengguna</Text>
-          <View style={{ width: 38 }} />
+          <Text style={styles.navTitle} accessibilityRole="header">Profil</Text>
         </View>
       )}
 
-      <View style={styles.contentWrapper}>
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContainer}
-        >
-          {/* Avatar Section — 100% Bulat Sempurna */}
-          <View style={styles.avatarSection}>
-            <View style={styles.avatarContainer}>
-              <TouchableOpacity
-                activeOpacity={0.85}
-                disabled={uploadingAvatar}
-                onPress={() => {
-                  tap();
-                  setPhotoPickerModal(true);
-                }}
-                style={styles.avatarCircle}
-              >
-                {avatarUrl ? (
-                  <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
-                ) : (
-                  <View style={styles.avatarFallback}>
-                    <Text style={styles.avatarText}>{initials}</Text>
-                  </View>
-                )}
-
-                {uploadingAvatar && (
-                  <View style={styles.loadingOverlay}>
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  </View>
-                )}
-              </TouchableOpacity>
-
-              {/* Edit Camera Button Badge */}
-              <TouchableOpacity
-                activeOpacity={0.8}
-                disabled={uploadingAvatar}
-                onPress={() => {
-                  tap();
-                  setPhotoPickerModal(true);
-                }}
-                style={styles.cameraBadge}
-              >
-                <Feather name="camera" size={15} color="#FFFFFF" />
-              </TouchableOpacity>
-            </View>
-
-            <Text style={styles.userNameText}>{user.fullName}</Text>
-            <Text style={styles.userRoleText}>
-              {user.role === 'superadmin' ? 'Superadmin' : user.role === 'admin' ? 'Administrator' : departmentName}
+      <ScrollView
+        style={{ backgroundColor: colors.background }}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[styles.scrollContainer, isWide && styles.scrollWide]}
+      >
+        <View style={isWide && styles.colSide}>
+        <View style={styles.identity}>
+          <TouchableOpacity
+            activeOpacity={0.85}
+            disabled={uploadingAvatar}
+            onPress={openPhotoPicker}
+            style={styles.avatar}
+            accessibilityRole="button"
+            accessibilityLabel="Ubah foto profil"
+          >
+            <Avatar name={user.fullName} url={avatarUrl} size={88} />
+            {uploadingAvatar && (
+              <View style={styles.loadingOverlay}>
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              </View>
+            )}
+          </TouchableOpacity>
+          <View style={styles.identityText}>
+            <Text style={styles.name}>{user.fullName}</Text>
+            <Text style={styles.role}>
+              {[
+                user.role === 'superadmin' ? 'Superadmin' : user.role === 'admin' ? 'Admin' : 'Karyawan',
+                user.companyName,
+              ].filter(Boolean).join(', ')}
             </Text>
+            <TouchableOpacity disabled={uploadingAvatar} onPress={openPhotoPicker} style={styles.photoLink} accessibilityRole="button">
+              <Text style={styles.linkText}>Ubah foto</Text>
+            </TouchableOpacity>
           </View>
+        </View>
 
-          {/* User Details Information Cards */}
-          <View style={styles.infoCard}>
-            <View style={styles.infoRow}>
-              <View style={styles.infoIconBox}>
-                <Feather name="mail" size={18} color={colors.primary} />
-              </View>
-              <View style={styles.infoTextWrap}>
-                <Text style={styles.infoLabel}>Email Kantor</Text>
-                <Text style={styles.infoValue}>{user.email}</Text>
-              </View>
-            </View>
-
-            <View style={styles.rowDivider} />
-
-            <View style={styles.infoRow}>
-              <View style={styles.infoIconBox}>
-                <Feather name="briefcase" size={18} color={colors.primary} />
-              </View>
-              <View style={styles.infoTextWrap}>
-                <Text style={styles.infoLabel}>Departemen</Text>
-                <Text style={styles.infoValue}>{departmentName}</Text>
+        <Card style={styles.factsCard}>
+          {([
+            ['Email', user.email],
+            ['Departemen', user.department || 'Belum diatur'],
+            ['Perangkat', deviceModel.replace(' · ', ', ')],
+            ['ID perangkat', deviceId],
+          ] as const).filter(([, value]) => value !== '-').map(([label, value], i) => (
+            <View key={label} style={[styles.fact, i > 0 && styles.factRule]}>
+              <Text style={styles.factLabel}>{label}</Text>
+              <View style={styles.factBody}>
+                <Text style={[styles.factValue, label === 'ID perangkat' && styles.factMinor]} selectable>{value}</Text>
+                {label === 'Perangkat' && <Text style={styles.factNote}>{deviceNote}</Text>}
               </View>
             </View>
+          ))}
+        </Card>
 
-            <View style={styles.rowDivider} />
+        </View>
 
-            <View style={styles.infoRow}>
-              <View style={styles.infoIconBox}>
-                <Feather name="smartphone" size={18} color={colors.primary} />
-              </View>
-              <View style={styles.infoTextWrap}>
-                <Text style={styles.infoLabel}>Model Perangkat</Text>
-                <Text style={styles.infoValue}>{deviceModel}</Text>
-                <Text style={styles.infoSubNote}>{deviceNote}</Text>
-              </View>
-            </View>
+        <View style={isWide && styles.colMain}>
+        {user.role === 'employee' && (
+          <Card title="Slip gaji">
+            <PayslipList user={user} />
+          </Card>
+        )}
 
-            <View style={styles.rowDivider} />
-
-            <View style={styles.infoRow}>
-              <View style={styles.infoIconBox}>
-                <Feather name="cpu" size={18} color={colors.primary} />
-              </View>
-              <View style={styles.infoTextWrap}>
-                <Text style={styles.infoLabel}>ID Perangkat</Text>
-                <Text style={styles.infoValue}>{deviceId}</Text>
-              </View>
-            </View>
-          </View>
-
-          {user.role === 'employee' && (
-            <View style={[styles.infoCard, { paddingVertical: 14 }]}>
-              <Text style={styles.sectionTitle}>Slip Gaji</Text>
-              <PayslipList user={user} />
-            </View>
-          )}
-
-          {/* Info Pribadi — diisi sendiri oleh karyawan */}
-          <View style={[styles.infoCard, { paddingVertical: 14 }]}>
-            <Text style={styles.sectionTitle}>Info Pribadi</Text>
+        {/* Diisi sendiri oleh karyawan */}
+        <Card title="Info pribadi">
+          <View style={styles.form}>
             {([
-              ['phoneNumber', 'No. HP / WhatsApp', '081234567890', 'phone-pad'],
-              ['birthDate', 'Tanggal Lahir (TTTT-BB-HH)', '1999-08-17', 'numbers-and-punctuation'],
-              ['address', 'Alamat Domisili', 'Jl. ...', 'default'],
-              ['emergencyContact', 'Kontak Darurat (nama & no. HP)', 'Ibu - 0812...', 'default'],
+              ['phoneNumber', 'Nomor HP atau WhatsApp', 'Contoh: 081234567890', 'phone-pad'],
+              ['birthDate', 'Tanggal lahir (tahun-bulan-tanggal)', 'Contoh: 1999-08-17', 'numbers-and-punctuation'],
+              ['address', 'Alamat tempat tinggal', 'Nama jalan, nomor, dan kota', 'default'],
+              ['emergencyContact', 'Kontak darurat', 'Nama dan nomor HP', 'default'],
             ] as const).map(([key, label, ph, kb]) => (
-              <View key={key} style={{ marginTop: 10 }}>
-                <Text style={styles.infoLabel}>{label}</Text>
+              <View key={key}>
+                <Text style={styles.label}>{label}</Text>
                 <TextInput
                   style={styles.input}
                   value={info[key]}
                   onChangeText={(v) => setInfo((s) => ({ ...s, [key]: v }))}
                   placeholder={ph}
-                  placeholderTextColor={colors.faint}
+                  placeholderTextColor={colors.muted}
                   keyboardType={kb}
                   multiline={key === 'address'}
                   accessibilityLabel={label}
                 />
               </View>
             ))}
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={saveInfo}
-              disabled={savingInfo}
-              style={[styles.saveBtn, savingInfo && { opacity: 0.6 }]}
-            >
-              {savingInfo ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.saveBtnText}>Simpan Info Pribadi</Text>}
-            </TouchableOpacity>
+            <Button title="Simpan info pribadi" onPress={saveInfo} loading={savingInfo} />
           </View>
+        </Card>
 
-          {/* Tombol Logout Akun */}
-          {onLogout && (
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={onLogout}
-              style={styles.logoutBtn}
-            >
-              <Feather name="log-out" size={18} color={colors.danger} style={{ marginRight: 8 }} />
-              <Text style={styles.logoutBtnText}>Keluar dari Akun</Text>
-            </TouchableOpacity>
-          )}
-        </ScrollView>
-      </View>
+        {onLogout && (
+          <TouchableOpacity activeOpacity={0.7} onPress={onLogout} style={styles.logoutBtn} accessibilityRole="button">
+            <Text style={styles.logoutText}>Keluar</Text>
+          </TouchableOpacity>
+        )}
+        </View>
+      </ScrollView>
 
-      {/* Modal Dialog Pilihan Foto: Kamera atau Galeri */}
       <Modal
         visible={photoPickerModal}
         transparent={true}
@@ -404,53 +340,27 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           <View style={styles.modalBackdrop}>
             <TouchableWithoutFeedback>
               <View style={styles.modalSheet}>
-                <Text style={styles.modalTitle}>Ubah Foto Profil</Text>
-                <Text style={styles.modalSubtitle}>Pilih sumber foto yang ingin digunakan</Text>
-
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  onPress={handlePickFromCamera}
-                  style={styles.modalOptionBtn}
-                >
-                  <View style={styles.modalOptionIconBox}>
-                    <Feather name="camera" size={20} color={colors.primary} />
-                  </View>
-                  <View style={styles.modalOptionTextWrap}>
-                    <Text style={styles.modalOptionTitle}>Ambil Foto Sendiri</Text>
-                    <Text style={styles.modalOptionSub}>Gunakan kamera perangkat langsung</Text>
-                  </View>
-                  <Feather name="chevron-right" size={18} color={colors.muted} />
+                <Text style={styles.modalTitle} accessibilityRole="header">Ubah foto profil</Text>
+                <TouchableOpacity activeOpacity={0.7} onPress={handlePickFromCamera} style={styles.modalOption} accessibilityRole="button">
+                  <Feather name="camera" size={20} color={colors.muted} />
+                  <Text style={styles.modalOptionText}>Ambil foto dengan kamera</Text>
                 </TouchableOpacity>
-
                 <TouchableOpacity
                   activeOpacity={0.7}
                   onPress={handlePickFromGallery}
-                  style={styles.modalOptionBtn}
+                  style={[styles.modalOption, styles.factRule]}
+                  accessibilityRole="button"
                 >
-                  <View style={styles.modalOptionIconBox}>
-                    <Feather name="image" size={20} color={colors.primary} />
-                  </View>
-                  <View style={styles.modalOptionTextWrap}>
-                    <Text style={styles.modalOptionTitle}>Pilih dari Galeri</Text>
-                    <Text style={styles.modalOptionSub}>Ambil foto dari penyimpanan album</Text>
-                  </View>
-                  <Feather name="chevron-right" size={18} color={colors.muted} />
+                  <Feather name="image" size={20} color={colors.muted} />
+                  <Text style={styles.modalOptionText}>Pilih dari galeri</Text>
                 </TouchableOpacity>
-
-                <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={() => setPhotoPickerModal(false)}
-                  style={styles.modalCancelBtn}
-                >
-                  <Text style={styles.modalCancelText}>Batal</Text>
-                </TouchableOpacity>
+                <Button title="Batal" variant="outline" style={{ marginTop: spacing.md }} onPress={() => setPhotoPickerModal(false)} />
               </View>
             </TouchableWithoutFeedback>
           </View>
         </TouchableWithoutFeedback>
       </Modal>
 
-      {/* Modal Kamera Swafoto Langsung (Webcam / Native Camera) */}
       <CameraModal
         visible={cameraModalVisible}
         onClose={() => setCameraModalVisible(false)}
@@ -458,284 +368,91 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           setCameraModalVisible(false);
           await uploadAndSaveAvatar(photoUri);
         }}
-        attendanceTypeLabel="Foto Profil"
+        attendanceTypeLabel="Foto profil"
       />
     </ContainerComp>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
+  container: { flex: 1, backgroundColor: colors.surface },
   topNav: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingVertical: 12,
+    gap: spacing.xs,
+    paddingHorizontal: spacing.xs,
+    paddingVertical: spacing.xs,
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: colors.surfaceSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  navTitle: {
-    fontSize: fontSize.md,
-    fontWeight: '700',
-    color: colors.ink,
-    letterSpacing: -0.2,
-  },
-  contentWrapper: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  scrollContainer: {
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.lg,
-    paddingBottom: 40,
-    maxWidth: 480,
-    width: '100%',
-    alignSelf: 'center',
-  },
-  avatarSection: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.lg,
-  },
-  avatarContainer: {
-    position: 'relative',
-    marginBottom: 12,
-  },
-  // 100% Bulat Sempurna
-  avatarCircle: {
-    width: 104,
-    height: 104,
-    borderRadius: 52,
-    backgroundColor: colors.surface,
-    borderWidth: 3,
-    borderColor: colors.primaryBorder,
+  backBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  navTitle: { fontSize: fontSize.lg, fontWeight: '600', color: colors.ink },
+  scrollContainer: { padding: spacing.lg, paddingBottom: 40, maxWidth: 560, width: '100%', alignSelf: 'center' },
+
+  scrollWide: { maxWidth: 1180, flexDirection: 'row', alignItems: 'flex-start', gap: 40, paddingHorizontal: 32, paddingTop: 40 },
+  colSide: { flex: 5, minWidth: 0 },
+  colMain: { flex: 6, minWidth: 0 },
+
+  identity: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg, marginBottom: spacing.lg },
+  identityText: { flex: 1, minWidth: 0 },
+  avatar: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  avatarImage: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 52,
-  },
-  avatarFallback: {
-    width: '100%',
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primarySoft,
-  },
-  avatarText: {
-    fontSize: 34,
-    fontWeight: '700',
-    color: colors.primary,
+    backgroundColor: colors.surfaceMuted,
   },
   loadingOverlay: {
     ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(15, 23, 42, 0.5)',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 52,
   },
-  cameraBadge: {
-    position: 'absolute',
-    bottom: 2,
-    right: 2,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: colors.primary,
-    borderWidth: 2.5,
-    borderColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.15,
-        shadowRadius: 3,
-      },
-      android: { elevation: 3 },
-      web: { boxShadow: '0 2px 6px rgba(0, 0, 0, 0.15)' },
-    }),
-  },
-  userNameText: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: colors.ink,
-    letterSpacing: -0.3,
-  },
-  userRoleText: {
-    fontSize: 13,
-    color: colors.muted,
-    marginTop: 2,
-    fontWeight: '500',
-  },
-  infoCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.xl,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: spacing.md,
-  },
-  infoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-  },
-  infoIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 14,
-  },
-  infoTextWrap: {
-    flex: 1,
-  },
-  infoLabel: {
-    fontSize: 11,
-    color: colors.muted,
-    fontWeight: '500',
-    marginBottom: 2,
-  },
-  infoValue: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.ink,
-  },
-  infoSubNote: {
-    fontSize: 11,
-    color: colors.muted,
-    marginTop: 3,
-    lineHeight: 16,
-  },
-  sectionTitle: { fontSize: 14, fontWeight: '700', color: colors.ink },
+  name: { fontSize: fontSize.xl, lineHeight: 30, fontWeight: '600', color: colors.ink },
+  role: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted },
+  photoLink: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  linkText: { fontSize: fontSize.sm, fontWeight: '500', color: colors.primaryDark },
+
+  factsCard: { paddingVertical: 4 },
+  fact: { flexDirection: 'row', gap: spacing.sm, paddingVertical: spacing.md },
+  factRule: { borderTopWidth: 1, borderTopColor: colors.border },
+  factLabel: { width: 100, fontSize: fontSize.sm, lineHeight: 22, color: colors.muted },
+  factBody: { flex: 1, minWidth: 0 },
+  factValue: { fontSize: fontSize.sm, lineHeight: 22, fontWeight: '500', color: colors.ink },
+  factMinor: { fontSize: fontSize.xs, fontWeight: '400', color: colors.muted },
+  factNote: { fontSize: fontSize.xs, lineHeight: 19, color: colors.muted, marginTop: 2 },
+
+  form: { gap: spacing.lg },
+  label: { fontSize: fontSize.sm, fontWeight: '500', color: colors.ink, marginBottom: spacing.xs },
   input: {
+    minHeight: touch.inputMinHeight,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: colors.muted,
     borderRadius: radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: colors.ink,
-    backgroundColor: colors.surfaceSoft,
-  },
-  saveBtn: {
-    marginTop: 14,
-    backgroundColor: colors.primary,
-    borderRadius: radius.md,
+    paddingHorizontal: 14,
     paddingVertical: 12,
-    alignItems: 'center',
-  },
-  saveBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
-  rowDivider: {
-    height: 1,
-    backgroundColor: colors.borderMuted,
-  },
-  logoutBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+    fontSize: fontSize.md,
+    color: colors.ink,
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: '#FECACA',
-    borderRadius: radius.lg,
-    paddingVertical: 13,
-    marginTop: 8,
   },
-  logoutBtnText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.danger,
-  },
-  // Modal Sheet Pilihan Foto
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-  },
+
+  logoutBtn: { minHeight: touch.buttonMinHeight, alignItems: 'center', justifyContent: 'center' },
+  logoutText: { fontSize: fontSize.md, fontWeight: '500', color: colors.danger },
+
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.5)', justifyContent: 'flex-end', alignItems: 'center' },
   modalSheet: {
     width: '100%',
-    maxWidth: 440,
+    maxWidth: 540,
     backgroundColor: colors.surface,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.lg,
+    padding: spacing.lg,
     paddingBottom: spacing.xl,
   },
-  modalTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: colors.ink,
-    letterSpacing: -0.2,
-  },
-  modalSubtitle: {
-    fontSize: 12,
-    color: colors.muted,
-    marginTop: 2,
-    marginBottom: spacing.md,
-  },
-  modalOptionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderMuted,
-  },
-  modalOptionIconBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.surfaceSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 14,
-  },
-  modalOptionTextWrap: {
-    flex: 1,
-  },
-  modalOptionTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.ink,
-  },
-  modalOptionSub: {
-    fontSize: 11,
-    color: colors.muted,
-    marginTop: 1,
-  },
-  modalCancelBtn: {
-    marginTop: spacing.md,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surfaceSoft,
-    borderRadius: radius.md,
-  },
-  modalCancelText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.ink,
-  },
+  modalTitle: { fontSize: fontSize.lg, fontWeight: '600', color: colors.ink, marginBottom: spacing.xs },
+  modalOption: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 56 },
+  modalOptionText: { flex: 1, fontSize: fontSize.md, color: colors.ink },
 });

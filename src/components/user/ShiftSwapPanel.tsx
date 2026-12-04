@@ -1,10 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import {
+  StyleSheet,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Text, TextInput } from '../ui/Text';
 import { ShiftSwap, ShiftSwapStatus, UserProfile, WorkShift } from '../../types/attendance';
 import { AttendanceService } from '../../services/attendanceService';
+import { Button } from '../ui/Button';
+import { Card } from '../ui/Card';
 import { SelectDropdown } from '../ui/SelectDropdown';
-import { colors, fontSize, neoShadow, radius } from '../../theme';
+import { colors, fontSize, radius, spacing, touch } from '../../theme';
 import { select, succeed, fail } from '../../services/feedbackService';
 import { shiftIdFor, DAY_LABELS, OFF, weekdayOf } from '../../utils/shifts';
 import { scheduleFor } from '../../utils/payroll';
@@ -18,11 +24,11 @@ interface Props {
   onChanged: () => void;
 }
 
-const STATUS: Record<ShiftSwapStatus, { label: string; color: string; bg: string }> = {
-  pending_admin: { label: 'Menunggu admin', color: '#6D28D9', bg: '#EDE9FE' },
-  approved: { label: 'Disetujui', color: '#15803D', bg: '#DCFCE7' },
-  rejected: { label: 'Ditolak', color: '#B91C1C', bg: '#FEE2E2' },
-  cancelled: { label: 'Dibatalkan', color: colors.muted, bg: colors.surfaceSoft },
+const STATUS: Record<ShiftSwapStatus, { label: string; color: string }> = {
+  pending_admin: { label: 'Menunggu admin', color: colors.warningInk },
+  approved: { label: 'Disetujui', color: colors.successInk },
+  rejected: { label: 'Ditolak', color: colors.dangerInk },
+  cancelled: { label: 'Dibatalkan', color: colors.muted },
 };
 
 const DAYS_AHEAD = 14;
@@ -42,7 +48,7 @@ export const ShiftSwapPanel: React.FC<Props> = ({ user, shifts, swaps, onChanged
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    AttendanceService.getAllUsers(user.companyId || undefined)
+    AttendanceService.getColleagues()
       .then((list) =>
         setColleagues(list.filter((u) => u.role === 'employee' && u.id !== user.id && (u.department || '') === (user.department || '')))
       )
@@ -78,7 +84,7 @@ export const ShiftSwapPanel: React.FC<Props> = ({ user, shifts, swaps, onChanged
     return colleagues
       .map((u) => ({ u, sid: planOf(u, date) }))
       .filter((x) => x.sid && x.sid !== myShiftOnDate)
-      .map((x) => ({ value: x.u.id, label: x.u.fullName + ' · ' + label(x.sid) }));
+      .map((x) => ({ value: x.u.id, label: x.u.fullName + ', ' + label(x.sid) }));
   }, [date, myShiftOnDate, colleagues, shifts]);
 
   const partner = colleagues.find((u) => u.id === partnerId) || null;
@@ -121,161 +127,152 @@ export const ShiftSwapPanel: React.FC<Props> = ({ user, shifts, swaps, onChanged
     });
 
   return (
-    <View style={[styles.card, neoShadow.sm]}>
-      <View style={styles.head}>
-        <View style={styles.iconBox}>
-          <Feather name="repeat" size={16} color={colors.primary} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.title}>Tukar Shift</Text>
-          <Text style={styles.sub}>Tukar shift atau hari libur dengan rekan satu divisi untuk satu hari. Pengajuan langsung ke admin, rekan ikut diberi tahu.</Text>
-        </View>
-      </View>
-
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+    <Card title="Tukar shift" subtitle="Tukar shift atau hari libur dengan rekan satu departemen untuk satu hari, lalu tunggu persetujuan admin.">
+      {error ? <Text style={styles.error} accessibilityRole="alert">{error}</Text> : null}
 
       {incoming.map((s) => (
         <View key={s.id} style={styles.incoming}>
-          <Text style={styles.incomingTitle}>{nameOf(s.requesterId)} mengajukan tukar shift dengan Anda</Text>
-          <Text style={styles.line}>{fmtDate(s.swapDate)}</Text>
-          <Text style={styles.line}>Anda: {label(s.partnerShiftId, s.partnerOff)} menjadi {label(s.requesterShiftId, s.requesterOff)}</Text>
-          {s.note ? <Text style={styles.note}>"{s.note}"</Text> : null}
-          <Text style={styles.line}>Menunggu keputusan admin. Tidak perlu melakukan apa-apa bila setuju.</Text>
-          <View style={styles.row}>
-            <TouchableOpacity style={[styles.btnGhost, { flex: 1 }]} disabled={busy}
-              onPress={() => { select(); run(() => AttendanceService.setShiftSwapStatus(s.id, 'pending_admin', 'rejected', user.id)); }}>
-              <Text style={styles.btnGhostText}>Saya keberatan, tolak</Text>
-            </TouchableOpacity>
-          </View>
+          <Text style={styles.strong}>{nameOf(s.requesterId)} mengajukan tukar shift dengan Anda</Text>
+          <Text style={styles.line}>
+            {fmtDate(s.swapDate)}, jadwal Anda dari {label(s.partnerShiftId, s.partnerOff)} menjadi {label(s.requesterShiftId, s.requesterOff)}.
+          </Text>
+          {s.note ? <Text style={styles.line}>Alasan: {s.note}</Text> : null}
+          <Text style={styles.line}>Menunggu keputusan admin. Jika setuju, Anda tidak perlu melakukan apa-apa.</Text>
+          <TouchableOpacity style={styles.textBtn} disabled={busy} accessibilityRole="button"
+            onPress={() => { select(); run(() => AttendanceService.setShiftSwapStatus(s.id, 'pending_admin', 'rejected', user.id)); }}>
+            <Text style={styles.dangerText}>Tolak tukar shift</Text>
+          </TouchableOpacity>
         </View>
       ))}
 
       {formOpen ? (
         <View style={styles.form}>
-          <Text style={styles.label}>Tanggal (14 hari ke depan)</Text>
-          {dates.length === 0 ? (
-            <Text style={styles.sub}>Anda belum punya jadwal shift di 14 hari ke depan.</Text>
-          ) : (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
-              {dates.map((d) => {
-                const on = d.date === date;
-                return (
-                  <TouchableOpacity key={d.date} onPress={() => { select(); setDate(d.date); setPartnerId(''); }}
-                    style={[styles.dateChip, on && styles.dateChipOn]} accessibilityState={{ selected: on }}>
-                    <Text style={[styles.dateChipDay, on && { color: '#FFFFFF' }]}>{fmtDate(d.date)}</Text>
-                    <Text style={[styles.dateChipShift, on && { color: '#FFFFFF' }]} numberOfLines={1}>{shiftById(d.shiftId)?.name || 'Libur'}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          )}
+          <View>
+            <Text style={styles.label}>Tanggal (14 hari ke depan)</Text>
+            {dates.length === 0 ? (
+              <Text style={styles.line}>Anda belum punya jadwal shift dalam 14 hari ke depan.</Text>
+            ) : (
+              <View style={styles.dateList}>
+                {dates.map((d) => {
+                  const on = d.date === date;
+                  return (
+                    <TouchableOpacity key={d.date} onPress={() => { select(); setDate(d.date); setPartnerId(''); }}
+                      style={[styles.date, on && styles.dateOn]} accessibilityRole="button" accessibilityState={{ selected: on }}>
+                      <Text style={[styles.dateDay, on && styles.dateTextOn]}>{fmtDate(d.date)}</Text>
+                      <Text style={[styles.dateShift, on && styles.dateTextOn]} numberOfLines={1}>{shiftById(d.shiftId)?.name || 'Libur'}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+          </View>
 
           {date ? (
-            <>
-              <Text style={[styles.label, { marginTop: 10 }]}>Tukar dengan</Text>
+            <View style={{ zIndex: 10 }}>
+              <Text style={styles.label}>Tukar dengan</Text>
               <SelectDropdown
                 options={partnerOptions}
                 value={partnerId}
                 onChange={setPartnerId}
                 icon="user"
-                placeholder="Pilih rekan yang jadwalnya berbeda"
-                emptyText="Tidak ada rekan satu divisi dengan jadwal berbeda di tanggal ini."
+                placeholder="Pilih rekan"
+                emptyText="Tidak ada rekan satu departemen dengan jadwal berbeda pada tanggal ini."
                 accessibilityLabel="Rekan tukar shift"
               />
               {partner ? (
-                <Text style={styles.summary}>
+                <Text style={[styles.line, { marginTop: 8 }]}>
                   {fmtDate(date)}: Anda menjadi {label(planOf(partner, date))}, {partner.fullName} menjadi {label(myShiftOnDate)}.
                 </Text>
               ) : null}
-            </>
+            </View>
           ) : null}
 
-          <Text style={[styles.label, { marginTop: 10 }]}>Alasan (opsional)</Text>
-          <TextInput style={styles.input} value={note} onChangeText={setNote} placeholder="mis. ada acara keluarga pagi hari"
-            placeholderTextColor={colors.faint} accessibilityLabel="Alasan tukar shift" />
+          <View>
+            <Text style={styles.label}>Alasan (opsional)</Text>
+            <TextInput style={styles.input} value={note} onChangeText={setNote} placeholder="Contoh: Ada acara keluarga pagi hari"
+              placeholderTextColor={colors.muted} accessibilityLabel="Alasan tukar shift" />
+          </View>
 
           <View style={styles.row}>
-            <TouchableOpacity style={[styles.btnGhost, { flex: 1 }]} onPress={() => { select(); setFormOpen(false); setError(null); }}>
-              <Text style={styles.btnGhostText}>Batal</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.btn, { flex: 2 }, (busy || !partnerId) && { opacity: 0.6 }]} disabled={busy || !partnerId} onPress={submit}>
-              {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.btnText}>Kirim ke admin</Text>}
-            </TouchableOpacity>
+            <Button title="Batal" variant="outline" fullWidth={false} style={{ flex: 1 }}
+              onPress={() => { setFormOpen(false); setError(null); }} />
+            <Button title="Kirim ke admin" fullWidth={false} style={{ flex: 2 }} loading={busy} disabled={!partnerId} onPress={submit} />
           </View>
         </View>
       ) : (
-        <TouchableOpacity style={styles.btnOutline} onPress={() => { select(); setFormOpen(true); setError(null); }}>
-          <Feather name="plus" size={14} color={colors.primary} />
-          <Text style={styles.btnOutlineText}>Ajukan tukar shift</Text>
-        </TouchableOpacity>
+        <Button title="Ajukan tukar shift" variant="outline" onPress={() => { setFormOpen(true); setError(null); }} />
       )}
 
       {history.length > 0 && (
-        <View style={{ marginTop: 12 }}>
-          <Text style={styles.label}>Riwayat</Text>
-          {history.map((s) => {
+        <View style={styles.history}>
+          <Text style={styles.label}>Riwayat tukar shift</Text>
+          {history.map((s, i) => {
             const mine = s.requesterId === user.id;
             const st = STATUS[s.status];
             const canCancel = mine && s.status === 'pending_admin';
             return (
-              <View key={s.id} style={styles.histRow}>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.histTitle} numberOfLines={1}>
-                    {fmtDate(s.swapDate)} · dengan {nameOf(mine ? s.partnerId : s.requesterId)}
-                  </Text>
-                  <Text style={styles.line} numberOfLines={1}>
-                    Anda: {mine ? label(s.requesterShiftId, s.requesterOff) : label(s.partnerShiftId, s.partnerOff)} menjadi {mine ? label(s.partnerShiftId, s.partnerOff) : label(s.requesterShiftId, s.requesterOff)}
-                  </Text>
+              <View key={s.id} style={[styles.histRow, i > 0 && styles.histRule]}>
+                <View style={styles.histHead}>
+                  <Text style={styles.strong}>{fmtDate(s.swapDate)}</Text>
+                  <Text style={[styles.status, { color: st.color }]}>{st.label}</Text>
                 </View>
-                <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                  <View style={[styles.badge, { backgroundColor: st.bg }]}>
-                    <Text style={[styles.badgeText, { color: st.color }]}>{st.label}</Text>
-                  </View>
-                  {canCancel && (
-                    <TouchableOpacity hitSlop={8} disabled={busy}
-                      onPress={() => { select(); run(() => AttendanceService.setShiftSwapStatus(s.id, s.status, 'cancelled')); }}>
-                      <Text style={styles.cancelText}>Batalkan</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
+                <Text style={styles.line}>
+                  Dengan {nameOf(mine ? s.partnerId : s.requesterId)}, jadwal Anda dari{' '}
+                  {mine ? label(s.requesterShiftId, s.requesterOff) : label(s.partnerShiftId, s.partnerOff)} menjadi{' '}
+                  {mine ? label(s.partnerShiftId, s.partnerOff) : label(s.requesterShiftId, s.requesterOff)}.
+                </Text>
+                {canCancel && (
+                  <TouchableOpacity style={styles.textBtn} disabled={busy} accessibilityRole="button"
+                    onPress={() => { select(); run(() => AttendanceService.setShiftSwapStatus(s.id, s.status, 'cancelled')); }}>
+                    <Text style={styles.dangerText}>Batalkan pengajuan</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             );
           })}
         </View>
       )}
-    </View>
+    </Card>
   );
 };
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, padding: 14, marginBottom: 14 },
-  head: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', marginBottom: 10 },
-  iconBox: { width: 34, height: 34, borderRadius: radius.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
-  title: { fontSize: fontSize.md, fontWeight: '800', color: colors.ink },
-  sub: { fontSize: fontSize.xs, color: colors.muted, marginTop: 2, lineHeight: 17 },
-  error: { color: colors.danger, fontSize: fontSize.xs, fontWeight: '600', marginBottom: 8 },
-  incoming: { borderWidth: 1, borderColor: '#C4B5FD', backgroundColor: '#F5F3FF', borderRadius: radius.md, padding: 10, marginBottom: 10, gap: 2 },
-  incomingTitle: { fontSize: fontSize.sm, fontWeight: '800', color: '#5B21B6' },
-  line: { fontSize: fontSize.xs, color: colors.ink },
-  note: { fontSize: fontSize.xs, color: colors.muted, fontStyle: 'italic' },
-  row: { flexDirection: 'row', gap: 8, marginTop: 8 },
-  form: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 10, backgroundColor: colors.surfaceSoft },
-  label: { fontSize: fontSize.xs, fontWeight: '700', color: colors.muted, marginBottom: 4 },
-  dateChip: { paddingVertical: 6, paddingHorizontal: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: '#FFFFFF', minWidth: 92 },
-  dateChipOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  dateChipDay: { fontSize: fontSize.xs, fontWeight: '800', color: colors.ink },
-  dateChipShift: { fontSize: 11, color: colors.muted, marginTop: 1 },
-  summary: { marginTop: 8, fontSize: fontSize.xs, fontWeight: '600', color: colors.primaryDark, backgroundColor: colors.primarySoft, padding: 8, borderRadius: radius.sm },
-  input: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 8, fontSize: fontSize.sm, color: colors.ink, backgroundColor: '#FFFFFF' },
-  btn: { backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: 10, alignItems: 'center', justifyContent: 'center' },
-  btnText: { color: '#FFFFFF', fontWeight: '700', fontSize: fontSize.sm },
-  btnGhost: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingVertical: 10, alignItems: 'center', backgroundColor: '#FFFFFF' },
-  btnGhostText: { color: colors.ink, fontWeight: '700', fontSize: fontSize.sm },
-  btnOutline: { flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.primaryBorder, borderRadius: radius.md, paddingVertical: 10 },
-  btnOutlineText: { color: colors.primary, fontWeight: '700', fontSize: fontSize.sm },
-  histRow: { flexDirection: 'row', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.surfaceSoft },
-  histTitle: { fontSize: fontSize.sm, fontWeight: '700', color: colors.ink },
-  badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
-  badgeText: { fontSize: 11, fontWeight: '700' },
-  cancelText: { fontSize: 11, fontWeight: '700', color: colors.danger },
+  error: { color: colors.dangerInk, fontSize: fontSize.sm, lineHeight: 22, fontWeight: '500', marginBottom: spacing.sm },
+  incoming: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.md, paddingBottom: spacing.xs },
+  strong: { flexShrink: 1, fontSize: fontSize.sm, lineHeight: 22, fontWeight: '600', color: colors.ink },
+  line: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted },
+  textBtn: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  dangerText: { fontSize: fontSize.sm, fontWeight: '500', color: colors.danger },
+  row: { flexDirection: 'row', gap: spacing.sm },
+  form: { gap: spacing.lg },
+  label: { fontSize: fontSize.sm, fontWeight: '500', color: colors.ink, marginBottom: spacing.xs },
+  dateList: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  date: {
+    minHeight: 56,
+    minWidth: 104,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  dateOn: { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+  dateTextOn: { color: colors.primaryDark },
+  dateDay: { fontSize: fontSize.sm, fontWeight: '600', color: colors.ink },
+  dateShift: { fontSize: fontSize.xs, color: colors.muted },
+  input: {
+    minHeight: touch.inputMinHeight,
+    borderWidth: 1,
+    borderColor: colors.muted,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
+    fontSize: fontSize.sm,
+    color: colors.ink,
+    backgroundColor: colors.surface,
+  },
+  history: { marginTop: spacing.lg },
+  histRow: { paddingVertical: spacing.sm },
+  histRule: { borderTopWidth: 1, borderTopColor: colors.border },
+  histHead: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm },
+  status: { fontSize: fontSize.sm, lineHeight: 22, fontWeight: '600' },
 });

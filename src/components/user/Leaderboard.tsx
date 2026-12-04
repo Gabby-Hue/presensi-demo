@@ -1,13 +1,19 @@
 // Leaderboard karyawan: bulan berjalan, skor sama dengan Employee of the Month admin (utils/insights).
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  ActivityIndicator,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Text } from '../ui/Text';
 import { Feather } from '@expo/vector-icons';
 import { Insights, buildInsights } from '../../utils/insights';
 import { OfficeSettings, ShiftSwap, UserProfile, WorkShift } from '../../types/attendance';
 import { AttendanceService } from '../../services/attendanceService';
 import { swapOverrides } from '../../utils/shifts';
 import { todayWIB } from '../../utils/dates';
-import { colors, radius } from '../../theme';
+import { colors, fontSize, spacing } from '../../theme';
 import { Modal } from '../ui/Modal';
 
 export type LeaderRow = Insights['leaderboard'][number];
@@ -21,8 +27,8 @@ export function useLeaderboard(user: UserProfile, offices: OfficeSettings[]): Le
     const from = today.slice(0, 8) + '01';
     let alive = true;
     Promise.all([
-      AttendanceService.getAllUsers(companyId),
-      AttendanceService.getAllAttendances({ startDate: from, companyId }),
+      AttendanceService.getColleagues(),
+      AttendanceService.getAttendanceBrief(from),
       AttendanceService.getShifts(companyId).catch(() => [] as WorkShift[]),
       AttendanceService.getShiftSwaps({ companyId, status: ['approved'], fromDate: from }).catch(() => [] as ShiftSwap[]),
     ])
@@ -48,38 +54,34 @@ interface Props {
 export const LeaderboardModal: React.FC<Props> = ({ visible, onClose, user, rows }) => {
   const me = rows?.find((r) => r.user.id === user.id);
   return (
-    <Modal visible={visible} onClose={onClose} title="Peringkat Bulan Ini">
+    <Modal visible={visible} onClose={onClose} title="Peringkat bulan ini">
       {rows === null ? (
         <ActivityIndicator color={colors.primary} style={{ marginVertical: 24 }} />
       ) : (
         <View>
-          <View style={styles.meCard}>
-            <Text style={styles.meLabel}>Peringkat kamu</Text>
-            <Text style={styles.meRank}>{me ? `#${me.rank}` : '-'}</Text>
-            <Text style={styles.meSub}>
-              {me
-                ? `dari ${rows.length} karyawan · ${me.score} poin`
-                : 'Belum ada kehadiran bulan ini. Absen masuk untuk ikut peringkat.'}
-            </Text>
-          </View>
+          <Text style={styles.me}>
+            {me
+              ? `Anda peringkat ${me.rank} dari ${rows.length} karyawan, dengan ${me.score} poin.`
+              : 'Anda belum punya kehadiran bulan ini. Absen masuk untuk ikut peringkat.'}
+          </Text>
           <Text style={styles.hint}>
-            Tepat waktu +3, telat +1, alpha -5. Izin dan sakit yang disetujui tidak mengurangi poin. Lembur tidak dihitung.
+            Tepat waktu tambah 3 poin, telat tambah 1, alpa kurang 5. Izin dan sakit yang disetujui tidak mengurangi poin. Lembur tidak dihitung.
           </Text>
           {rows.map((x) => {
             const mine = x.user.id === user.id;
             return (
-              <View key={x.user.id} style={[styles.row, mine && styles.rowMine]}>
-                <Text style={[styles.rank, x.rank <= 3 && { color: colors.primary }]}>{x.rank}</Text>
+              <View key={x.user.id} style={styles.row}>
+                <Text style={[styles.rank, mine && styles.mine]}>{x.rank}</Text>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.name} numberOfLines={1}>
+                  <Text style={[styles.name, mine && styles.mine]}>
                     {x.user.fullName}
-                    {mine ? ' (kamu)' : ''}
+                    {mine ? ' (Anda)' : ''}
                   </Text>
-                  <Text style={styles.sub} numberOfLines={1}>
-                    {x.user.department || '-'} · {x.tepat} tepat · {x.telat} telat · {x.alpha} alpha
+                  <Text style={styles.sub}>
+                    {[x.user.department, `${x.tepat} tepat waktu`, `${x.telat} telat`, `${x.alpha} alpa`].filter(Boolean).join(', ')}
                   </Text>
                 </View>
-                <Text style={styles.score}>{x.score}</Text>
+                <Text style={[styles.score, mine && styles.mine]}>{x.score} poin</Text>
               </View>
             );
           })}
@@ -90,54 +92,42 @@ export const LeaderboardModal: React.FC<Props> = ({ visible, onClose, user, rows
 };
 
 /** Tombol kecil di header: ikon + peringkat sendiri. */
-export const LeaderboardButton: React.FC<{ rank?: number; onPress: () => void }> = ({ rank, onPress }) => (
+export const LeaderboardButton: React.FC<{ rank?: number; onPress: () => void; color?: string }> = ({ rank, onPress, color = colors.primaryDark }) => (
   <TouchableOpacity
     onPress={onPress}
     activeOpacity={0.7}
     accessibilityRole="button"
-    accessibilityLabel={rank ? `Leaderboard, peringkat kamu ${rank}` : 'Leaderboard'}
+    accessibilityLabel={rank ? `Peringkat bulan ini, Anda nomor ${rank}` : 'Peringkat bulan ini'}
     style={styles.btn}
   >
-    <Feather name="award" size={18} color={colors.primaryDark} />
-    {rank ? <Text style={styles.btnText}>#{rank}</Text> : null}
+    <Feather name="award" size={20} color={color} />
+    {rank ? <Text style={[styles.btnText, { color }]}>{rank}</Text> : null}
   </TouchableOpacity>
 );
 
 const styles = StyleSheet.create({
-  meCard: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primaryBorder,
-    borderWidth: 1,
-    borderRadius: radius.md,
-    padding: 14,
-    marginBottom: 10,
-  },
-  meLabel: { fontSize: 12, color: colors.muted, fontWeight: '600' },
-  meRank: { fontSize: 28, fontWeight: '800', color: colors.primaryDark, fontVariant: ['tabular-nums'] },
-  meSub: { fontSize: 12, color: colors.muted },
-  hint: { fontSize: 11, color: colors.faint, marginBottom: 10 },
+  me: { fontSize: fontSize.md, lineHeight: 25, fontWeight: '600', color: colors.ink },
+  hint: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted, marginTop: 4, marginBottom: spacing.md },
   row: {
     flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    gap: 10,
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
   },
-  rowMine: { backgroundColor: colors.primarySoft, borderRadius: radius.md },
-  rank: { width: 26, textAlign: 'center', fontWeight: '800', color: colors.muted, fontVariant: ['tabular-nums'] },
-  name: { fontSize: 14, fontWeight: '700', color: colors.ink },
-  sub: { fontSize: 11, color: colors.muted },
-  score: { fontWeight: '800', color: colors.primary, fontVariant: ['tabular-nums'] },
+  rank: { width: 28, fontSize: fontSize.md, lineHeight: 24, fontWeight: '700', color: colors.ink, fontVariant: ['tabular-nums'] },
+  name: { fontSize: fontSize.md, lineHeight: 24, fontWeight: '600', color: colors.ink },
+  sub: { fontSize: fontSize.xs, lineHeight: 19, color: colors.muted },
+  score: { fontSize: fontSize.sm, lineHeight: 24, fontWeight: '600', color: colors.ink, fontVariant: ['tabular-nums'] },
+  mine: { color: colors.primaryDark },
   btn: {
-    minHeight: 40,
-    minWidth: 40,
+    minHeight: 44,
+    minWidth: 44,
     paddingHorizontal: 6,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
+    gap: 4,
   },
-  btnText: { fontSize: 12, fontWeight: '800', color: colors.primaryDark },
+  btnText: { fontSize: fontSize.sm, fontWeight: '700', fontVariant: ['tabular-nums'] },
 });

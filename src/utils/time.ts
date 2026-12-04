@@ -27,6 +27,16 @@ export function overtimeHours(start: string, end: string): number | null {
   return Math.max(0.5, Math.round((min(end) - min(start)) / 6) / 10);
 }
 
+/** Batas lembur per hari (PP 35/2021). Sama dengan guard_attendance di database. */
+export const maxOvertimeHours = (offDay: boolean) => (offDay ? 12 : 4);
+
+/** Pesan error bila urutan jam kantor salah. Jam malam diatur lewat Shift. */
+export function officeHoursError(start: string, late: string, end: string): string | null {
+  if (end <= start) return 'Jam pulang harus setelah jam masuk. Untuk kerja malam yang melewati tengah malam, pakai menu Shift.';
+  if (late < start || late > end) return 'Batas terlambat harus di antara jam masuk dan jam pulang.';
+  return null;
+}
+
 /**
  * Jam masuk baru: kembalikan jam masuk terformat + saran batas telat (+30 mnt) & jam pulang (+8 jam)
  * bila jam masuk sudah lengkap. Admin tetap bisa mengubah saran itu setelahnya.

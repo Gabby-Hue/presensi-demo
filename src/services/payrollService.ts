@@ -16,23 +16,29 @@ export interface Payslip extends PayAmounts {
 const mapSlip = (p: any): Payslip => ({
   id: p.id, userId: p.user_id, userName: p.user_name, department: p.department, month: p.month, attendance: p.attendance,
   base: p.base, allowance: p.allowance, overtime: p.overtime, bonus: p.bonus,
-  alphaCut: p.alpha_cut, lateCut: p.late_cut, otherCut: p.other_cut, total: p.total,
+  alphaCut: p.alpha_cut, lateCut: p.late_cut, otherCut: p.other_cut, cuts: p.cuts || [], adds: p.adds || [], total: p.total,
   note: p.note, finalizedAt: p.finalized_at,
 });
+
+// Kolom dari migrasi 20261203200000 dan 20261204120000 belum terpasang di database ini.
+const missingColumn = (error: { code?: string } | null) => error?.code === 'PGRST204';
+const OLD_DATABASE = 'Belum tersimpan. Database perlu diperbarui dulu oleh pengelola aplikasi untuk slip gaji dan BPJS.';
 
 // Semua fungsi melempar error: data gaji yang gagal dimuat tidak boleh terbaca sebagai nol.
 export const PayrollService = {
   async getSalaries(companyId: string): Promise<Record<string, Salary>> {
     const { data, error } = await supabase.from('salaries').select('*').eq('company_id', companyId);
     if (error) throw new Error(error.message);
-    return Object.fromEntries((data || []).map((s: any) => [s.user_id, { base: s.base, allowance: s.allowance }]));
+    return Object.fromEntries((data || []).map((s: any) => [s.user_id, { base: s.base, allowance: s.allowance, bpjs: s.bpjs || {}, drafts: s.drafts || {} }]));
   },
 
-  async saveSalary(companyId: string, userId: string, s: Salary): Promise<void> {
-    const { error } = await supabase
-      .from('salaries')
-      .upsert({ user_id: userId, company_id: companyId, base: s.base, allowance: s.allowance, updated_at: new Date().toISOString() });
-    if (error) throw new Error(error.message);
+  /** Satu upsert untuk semua: berhasil semua atau tidak sama sekali. */
+  async saveSalaries(companyId: string, salaries: Record<string, Salary>): Promise<void> {
+    const updated_at = new Date().toISOString();
+    const rows = Object.entries(salaries).map(([user_id, s]) => ({ user_id, company_id: companyId, base: s.base, allowance: s.allowance, updated_at }));
+    let { error } = await supabase.from('salaries').upsert(rows.map((r) => ({ ...r, bpjs: salaries[r.user_id].bpjs || {}, drafts: salaries[r.user_id].drafts || {} })));
+    if (missingColumn(error) && !Object.values(salaries).some((s) => Object.keys({ ...s.bpjs, ...s.drafts }).length)) ({ error } = await supabase.from('salaries').upsert(rows));
+    if (error) throw new Error(missingColumn(error) ? OLD_DATABASE : error.message);
   },
 
   async getRules(companyId: string): Promise<PayRules> {
@@ -66,10 +72,10 @@ export const PayrollService = {
       items.map(({ user, attendance, pay, note }) => ({
         company_id: companyId, user_id: user.id, user_name: user.fullName, department: user.department || null, month, attendance,
         base: pay.base, allowance: pay.allowance, overtime: pay.overtime, bonus: pay.bonus,
-        alpha_cut: pay.alphaCut, late_cut: pay.lateCut, other_cut: pay.otherCut, note: note?.trim() || null,
+        alpha_cut: pay.alphaCut, late_cut: pay.lateCut, other_cut: pay.otherCut, cuts: pay.cuts, adds: pay.adds, note: note?.trim() || null,
       }))
     );
-    if (error) throw new Error(error.code === '23505' ? 'Sebagian gaji bulan ini sudah difinalkan. Muat ulang halaman.' : error.message);
+    if (error) throw new Error(error.code === '23505' ? 'Sebagian gaji bulan ini sudah difinalkan. Muat ulang halaman.' : missingColumn(error) ? OLD_DATABASE : error.message);
   },
 
   async cancelSlip(id: string): Promise<void> {

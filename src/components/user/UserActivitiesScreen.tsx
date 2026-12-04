@@ -12,11 +12,12 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
+import { Text, TextInput } from '../ui/Text';
+import { IconButton } from '../ui/IconButton';
 import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
 import {
@@ -28,11 +29,12 @@ import {
 import { StorageService } from '../../services/storageService';
 import { select, succeed } from '../../services/feedbackService';
 import { getCurrentLocation } from '../../services/locationService';
-import { colors, fontSize, neoShadow, radius, spacing } from '../../theme';
+import { colors, fontSize, radius, spacing, touch } from '../../theme';
 import { UserProfile } from '../../types/attendance';
 import { todayWIB } from '../../utils/dates';
 import { isRegularOff } from '../../utils/payroll';
 import { Button } from '../ui/Button';
+import { Card } from '../ui/Card';
 import { Modal } from '../ui/Modal';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { CameraModal } from './CameraModal';
@@ -46,6 +48,7 @@ interface UserActivitiesScreenProps {
 }
 
 const DAYS_SHORT = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+const DAYS_FULL = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 const MONTHS_FULL = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
@@ -55,10 +58,12 @@ function formatDisplayDate(dateStr: string): string {
   if (!dateStr) return '';
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y, (m || 1) - 1, d || 1);
-  const dayName = DAYS_SHORT[dt.getDay()] || '';
+  const dayName = DAYS_FULL[dt.getDay()] || '';
   const monthName = MONTHS_FULL[dt.getMonth()] || '';
   return `${dayName}, ${d} ${monthName} ${y}`;
 }
+
+const formatHours = (h: number) => String(h).replace('.', ',');
 
 function addDaysToDate(dateStr: string, offsetDays: number): string {
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -236,19 +241,19 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
 
   const handleSubmit = async () => {
     if (!description.trim()) {
-      setFormError('Deskripsi kegiatan wajib diisi.');
+      setFormError('Tuliskan dulu apa yang Anda kerjakan.');
       return;
     }
 
     if (endMin <= startMin) {
-      setFormError('Jam selesai harus lebih besar dari jam mulai kegiatan.');
+      setFormError('Jam selesai harus setelah jam mulai.');
       return;
     }
 
     // BATASAN JAM KERJA: Hanya sampai jam pulang kantor (default 17:00 WIB), kecuali lembur / akhir pekan
     if (!isOvertimeAllowed && endMin > maxEndMinutes) {
       setFormError(
-        `Jam kegiatan dibatasi maksimal hingga pukul ${workEndTime} WIB (sesuai jam kerja reguler). Untuk kegiatan lembur, pastikan pengajuan lembur Anda sudah disetujui.`
+        `Jam selesai paling lambat pukul ${workEndTime} WIB. Untuk lembur, pastikan pengajuan lembur Anda sudah disetujui.`
       );
       return;
     }
@@ -263,6 +268,8 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
           uploadedPhotoUrl = await StorageService.uploadFile('photo', photoUri, photoName || 'kegiatan.jpg');
         } catch (uploadErr) {
           console.warn('Upload foto kegiatan gagal:', uploadErr);
+          setFormError('Foto gagal diunggah, kegiatan belum disimpan. Coba lagi, atau hapus fotonya untuk menyimpan tanpa foto.');
+          return;
         }
       }
 
@@ -332,452 +339,291 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
     }
   };
 
+  const isWide = useWindowDimensions().width >= 900;
   const isTodayActive = selectedDate === today;
-  const isYesterdayActive = selectedDate === addDaysToDate(today, -1);
+  const timeInvalid = endMin <= startMin || (!isOvertimeAllowed && endMin > maxEndMinutes);
 
   return (
     <View style={styles.container}>
-      {/* 1. Header Ringkasan & Kontrol Tanggal */}
-      <View style={[styles.headerCard, neoShadow.sm]}>
-        <View style={styles.headerTopRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.headerSubtitle}>Laporan Kerja Harian</Text>
-            <Text style={styles.headerTitle}>Log Kegiatan</Text>
-          </View>
-          <TouchableOpacity
-            style={styles.addBtn}
-            activeOpacity={0.8}
-            onPress={handleOpenAddModal}
-          >
-            <Feather name="plus" size={15} color="#FFFFFF" style={{ marginRight: 4 }} />
-            <Text style={styles.addBtnText}>Catat Kegiatan</Text>
-          </TouchableOpacity>
+      <View style={isWide ? styles.split : { flex: 1 }}>
+      <View style={[styles.header, isWide && styles.headerWide]}>
+        <View style={styles.titleRow}>
+          <Text style={styles.title} accessibilityRole="header">Kegiatan</Text>
+          <Button title="Catat kegiatan" icon="plus" fullWidth={false} onPress={handleOpenAddModal} />
         </View>
 
-        {/* Stepper Tanggal */}
-        <View style={styles.dateStepperRow}>
+        <View style={styles.dateRow}>
           <TouchableOpacity
             style={styles.stepDayBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Hari sebelumnya"
             onPress={() => {
               void select();
               setSelectedDate((d) => addDaysToDate(d, -1));
             }}
           >
-            <Feather name="chevron-left" size={18} color={colors.ink} />
+            <Feather name="chevron-left" size={22} color={colors.ink} />
           </TouchableOpacity>
-
-          <View style={styles.currentDateDisplay}>
-            <Text style={styles.currentDateText}>{formatDisplayDate(selectedDate)}</Text>
-            {isTodayActive && (
-              <View style={styles.todayPill}>
-                <Text style={styles.todayPillText}>Hari Ini</Text>
-              </View>
-            )}
+          <View style={styles.dateTextWrap}>
+            <Text style={styles.dateText}>{formatDisplayDate(selectedDate)}</Text>
             {!isTodayActive && (
               <TouchableOpacity
+                accessibilityRole="button"
+                hitSlop={10}
                 onPress={() => {
                   void select();
                   setSelectedDate(today);
                 }}
-                style={styles.jumpTodayBtn}
               >
-                <Text style={styles.jumpTodayText}>Ke Hari Ini</Text>
+                <Text style={styles.link}>Kembali ke hari ini</Text>
               </TouchableOpacity>
             )}
           </View>
-
           <TouchableOpacity
             style={styles.stepDayBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Hari berikutnya"
             onPress={() => {
               void select();
               setSelectedDate((d) => addDaysToDate(d, 1));
             }}
           >
-            <Feather name="chevron-right" size={18} color={colors.ink} />
+            <Feather name="chevron-right" size={22} color={colors.ink} />
           </TouchableOpacity>
         </View>
 
-        {/* 7-Day Interactive Date Ribbon */}
-        <View style={styles.dateRibbonRow}>
+        {/* Tujuh hari di sekitar tanggal terpilih, dengan jam yang sudah tercatat */}
+        <View style={styles.weekStrip}>
           {dateStripList.map((item) => {
-            const isDone = item.hours >= 8;
-            const hasHours = item.hours > 0;
+            const tone = item.isSelected ? '#FFFFFF' : item.isToday ? colors.primaryDark : null;
             return (
               <TouchableOpacity
                 key={item.dateStr}
                 activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityState={{ selected: item.isSelected }}
+                accessibilityLabel={`${formatDisplayDate(item.dateStr)}, ${formatHours(item.hours)} jam tercatat`}
                 onPress={() => {
                   void select();
                   setSelectedDate(item.dateStr);
                 }}
-                style={[
-                  styles.ribbonItem,
-                  item.isSelected && styles.ribbonItemSelected,
-                  item.isToday && !item.isSelected && styles.ribbonItemToday,
-                ]}
+                style={[styles.weekDay, item.isToday && styles.weekDayToday, item.isSelected && styles.weekDaySelected]}
               >
-                <Text
-                  style={[
-                    styles.ribbonDayName,
-                    item.isSelected && styles.ribbonTextActive,
-                    item.isToday && !item.isSelected && styles.ribbonDayNameToday,
-                  ]}
-                >
-                  {item.dayShort}
+                <Text style={[styles.weekDayName, tone && { color: tone }]}>{item.dayShort}</Text>
+                <Text style={[styles.weekDayNum, tone && { color: tone }]}>{item.dayNumber}</Text>
+                <Text style={[styles.weekDayHours, item.isSelected && { color: '#FFFFFF' }]} numberOfLines={1}>
+                  {item.hours > 0 ? `${formatHours(item.hours)} j` : ' '}
                 </Text>
-                <Text
-                  style={[
-                    styles.ribbonDayNum,
-                    item.isSelected && styles.ribbonTextActive,
-                    item.isToday && !item.isSelected && styles.ribbonDayNumToday,
-                  ]}
-                >
-                  {item.dayNumber}
-                </Text>
-                <View
-                  style={[
-                    styles.ribbonDot,
-                    item.isSelected && { backgroundColor: '#FFFFFF' },
-                    !item.isSelected && isDone && { backgroundColor: '#16A34A' },
-                    !item.isSelected && hasHours && { backgroundColor: '#D97706' },
-                    !item.isSelected && !isDone && !hasHours && { backgroundColor: 'transparent' },
-                  ]}
-                />
               </TouchableOpacity>
             );
           })}
         </View>
 
-        {/* Bilah Progres Jam Kerja Hari Ini */}
-        <View style={styles.hoursBadgeRow}>
-          <View style={styles.hoursStatBox}>
-            <Feather name="clock" size={15} color={colors.primary} style={{ marginRight: 6 }} />
-            <Text style={styles.hoursStatText}>
-              <Text style={{ fontWeight: '700', color: colors.ink }}>{totalHoursToday} Jam </Text>
-              {isTodayActive ? 'tercatat hari ini' : `tercatat pada ${formatDisplayDate(selectedDate)}`}
-            </Text>
-          </View>
-          <View style={[styles.targetPill, totalHoursToday >= 8 ? styles.targetPillDone : styles.targetPillPending]}>
-            <Text style={[styles.targetPillText, totalHoursToday >= 8 ? styles.targetTextDone : styles.targetTextPending]}>
-              {totalHoursToday >= 8 ? 'Target 8 Jam Selesai' : `Sisa ${Math.max(0, 8 - totalHoursToday).toFixed(1)} Jam`}
-            </Text>
-          </View>
-        </View>
+        <Text style={styles.hoursText}>
+          <Text style={styles.hoursValue}>{formatHours(totalHoursToday)} jam</Text> tercatat,{' '}
+          {totalHoursToday >= 8 ? (
+            <Text style={{ color: colors.successInk }}>target 8 jam terpenuhi</Text>
+          ) : (
+            `kurang ${formatHours(Math.round((8 - totalHoursToday) * 10) / 10)} jam dari target 8 jam`
+          )}
+        </Text>
       </View>
 
-      {/* 3. List Aktivitas Sesuai Tanggal Terpilih */}
       <ScrollView
         refreshControl={<RefreshControl refreshing={false} onRefresh={() => loadData(selectedDate)} />}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollList}
+        style={isWide && { flex: 1 }}
+        contentContainerStyle={[styles.scrollList, isWide && styles.scrollListWide]}
       >
-        <View style={styles.feedHeaderRow}>
-          <Text style={styles.feedSectionTitle}>
-            {isTodayActive
-              ? 'Linimasa Hari Ini'
-              : isYesterdayActive
-              ? 'Linimasa Kemarin'
-              : `Linimasa (${formatDisplayDate(selectedDate)})`}
-          </Text>
-          <Text style={styles.feedCount}>{activities.length} Kegiatan</Text>
-        </View>
-
         {loading ? (
           <View style={styles.loadingBox}>
             <ActivityIndicator size="small" color={colors.primary} />
-            <Text style={styles.loadingText}>Memuat catatan kegiatan...</Text>
+            <Text style={styles.entryMeta}>Memuat catatan kegiatan...</Text>
           </View>
         ) : activities.length === 0 ? (
-          <View style={[styles.emptyCard, neoShadow.sm]}>
-            <View style={styles.emptyIconCircle}>
-              <Feather name="clipboard" size={28} color={colors.muted} />
-            </View>
-            <Text style={styles.emptyTitle}>
-              Belum Ada Kegiatan {isTodayActive ? 'Hari Ini' : `pada Tanggal Ini`}
-            </Text>
-            <Text style={styles.emptyDesc}>
-              Catat setiap progres tugas atau pekerjaan harian Anda agar jam kerja terekap otomatis oleh sistem.
-            </Text>
-            <Button
-              title={`+ Catat Kegiatan (${formatDisplayDate(selectedDate)})`}
-              variant="outline"
-              onPress={handleOpenAddModal}
-              style={{ marginTop: 14 }}
-            />
-          </View>
+          <Card>
+            <Text style={styles.emptyTitle}>Belum ada kegiatan {isTodayActive ? 'hari ini' : 'pada tanggal ini'}</Text>
+            <Text style={styles.emptyDesc}>Catat pekerjaan yang sudah Anda lakukan agar jam kerjanya ikut terhitung.</Text>
+          </Card>
         ) : (
-          activities.map((item, idx) => (
-            <View key={item.id || idx} style={[styles.activityCard, neoShadow.sm]}>
-              <View style={styles.cardTopRow}>
-                {/* Sisi Kiri: Ikon + Durasi */}
-                <View style={styles.cardHeaderLeft}>
-                  <View style={styles.activityIconCircle}>
-                    <Feather name="check-circle" size={15} color={colors.primaryDark} />
-                  </View>
-                  <Text style={styles.activityTimeText}>
-                    {item.startTime} - {item.endTime}
-                  </Text>
-                  <Text style={styles.cleanDurationText}>
-                    ({Math.round((item.durationMinutes / 60) * 10) / 10} jam)
-                  </Text>
+          <Card style={styles.listCard}>
+            {activities.map((item, idx) => (
+              <View key={item.id || idx} style={[styles.entry, idx > 0 && styles.entryRule]}>
+                <View style={styles.entryTime}>
+                  <Text style={styles.entryStart}>{item.startTime}</Text>
+                  <Text style={styles.entryEnd}>{item.endTime}</Text>
                 </View>
+                <View style={styles.entryBody}>
+                  <Text style={styles.entryDesc}>{item.description}</Text>
+                  <Text style={styles.entryMeta}>
+                    {[
+                      item.projectCode && item.projectCode !== 'KEGIATAN' ? item.projectCode : null,
+                      item.projectCode && item.projectCode !== 'KEGIATAN' && item.projectName !== item.projectCode ? item.projectName : null,
+                      `${formatHours(Math.round((item.durationMinutes / 60) * 10) / 10)} jam`,
+                    ].filter(Boolean).join(', ')}
+                  </Text>
 
-                {/* Sisi Kanan: Tombol Hapus */}
-                <TouchableOpacity
-                  onPress={() => promptDelete(item.id)}
-                  style={styles.deleteActionBtn}
-                  hitSlop={10}
-                >
-                  <Feather name="trash-2" size={15} color={colors.muted} />
-                </TouchableOpacity>
+                  {item.photoUrl ? (
+                    <TouchableOpacity
+                      activeOpacity={0.85}
+                      onPress={() => setPreviewPhotoUrl(item.photoUrl || null)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Lihat foto kegiatan"
+                      style={{ alignSelf: 'flex-start' }}
+                    >
+                      <Image source={{ uri: item.photoUrl }} style={styles.entryPhoto} />
+                    </TouchableOpacity>
+                  ) : null}
+
+                  <View style={styles.entryActions}>
+                    {item.latitude != null && item.longitude != null ? (
+                      <TouchableOpacity
+                        activeOpacity={0.7}
+                        onPress={() => openMaps(item.latitude, item.longitude)}
+                        style={styles.entryAction}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.link}>Lihat lokasi di peta</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    <IconButton icon="trash-2" danger label={`Hapus kegiatan ${item.startTime} sampai ${item.endTime}`} onPress={() => promptDelete(item.id)} />
+                  </View>
+                </View>
               </View>
-
-              {/* Uraian Pekerjaan */}
-              <Text style={styles.activityDescription}>{item.description}</Text>
-
-              {item.projectCode && item.projectCode !== 'KEGIATAN' ? (
-                <View style={styles.projectTagRow}>
-                  <View style={styles.projectTagPill}>
-                    <Feather name="folder" size={11} color={colors.primaryDark} style={{ marginRight: 4 }} />
-                    <Text style={styles.projectTagText}>
-                      {item.projectCode} • {item.projectName || item.projectCode}
-                    </Text>
-                  </View>
-                </View>
-              ) : null}
-
-              {/* Lampiran Foto (Opsional) */}
-              {item.photoUrl ? (
-                <View style={styles.photoContainer}>
-                  <TouchableOpacity
-                    activeOpacity={0.85}
-                    onPress={() => setPreviewPhotoUrl(item.photoUrl || null)}
-                    style={styles.photoThumbnailWrap}
-                  >
-                    <Image source={{ uri: item.photoUrl }} style={styles.photoThumbnail} />
-                    <View style={styles.photoOverlayBadge}>
-                      <Feather name="maximize-2" size={11} color="#FFFFFF" style={{ marginRight: 3 }} />
-                      <Text style={styles.photoOverlayText}>Lihat Foto</Text>
-                    </View>
-                  </TouchableOpacity>
-                </View>
-              ) : null}
-
-              {/* Koordinat GPS & Lokasi */}
-              {item.latitude != null && item.longitude != null ? (
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  onPress={() => openMaps(item.latitude, item.longitude)}
-                  style={styles.locationLinkRow}
-                >
-                  <Feather name="map-pin" size={12} color={colors.primary} style={{ marginRight: 5 }} />
-                  <Text style={styles.locationLinkText}>
-                    📍 {item.latitude.toFixed(6)}, {item.longitude.toFixed(6)} • Buka di Google Maps ↗
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          ))
+            ))}
+          </Card>
         )}
       </ScrollView>
+      </View>
 
-      {/* Modal Input Catatan Kegiatan Baru */}
-      <Modal
-        visible={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        title="Catat Kegiatan Baru"
-      >
-        <ScrollView
-          style={styles.modalScroll}
-          contentContainerStyle={styles.modalScrollContent}
-          showsVerticalScrollIndicator={true}
-          keyboardShouldPersistTaps="handled"
-        >
-          {formError && (
-            <View style={styles.formErrorBox}>
-              <Feather name="alert-circle" size={16} color={colors.danger} style={{ marginRight: 6 }} />
-              <Text style={styles.formErrorText}>{formError}</Text>
+      <Modal visible={isModalOpen} onClose={() => setIsModalOpen(false)} title="Catat kegiatan">
+        <View style={styles.form}>
+          <Text style={styles.formDate}>{formatDisplayDate(selectedDate)}</Text>
+
+          <View>
+            <Text style={styles.label}>Apa yang Anda kerjakan?</Text>
+            <TextInput
+              style={[styles.input, styles.inputMultiline, formError && !description.trim() && styles.inputError]}
+              multiline
+              numberOfLines={3}
+              value={description}
+              onChangeText={setDescription}
+              placeholder="Contoh: Memeriksa panel listrik lantai 2"
+              placeholderTextColor={colors.muted}
+              accessibilityLabel="Apa yang Anda kerjakan?"
+            />
+          </View>
+
+          <View>
+            <View style={styles.formRow}>
+              {([
+                ['Jam mulai', startTime, setStartTime, '08:00'],
+                ['Jam selesai', endTime, setEndTime, '10:00'],
+              ] as const).map(([label, value, onChange, placeholder]) => (
+                <View key={label} style={{ flex: 1 }}>
+                  <Text style={styles.label}>{label}</Text>
+                  <TextInput
+                    style={[styles.input, styles.inputTime, formError && timeInvalid && styles.inputError]}
+                    value={value}
+                    onChangeText={onChange}
+                    placeholder={placeholder}
+                    placeholderTextColor={colors.muted}
+                    accessibilityLabel={label}
+                  />
+                </View>
+              ))}
             </View>
-          )}
-
-          {/* Input Proyek / Bidang Tugas Mandiri */}
-          <Text style={styles.formLabel}>Proyek / Bidang Tugas</Text>
-          <TextInput
-            style={styles.projectInput}
-            value={selectedProject}
-            onChangeText={setSelectedProject}
-            placeholder="Ketik nama proyek / tugas (contoh: Maintenance, Desain UI, dll.)..."
-            placeholderTextColor={colors.faint}
-          />
-
-          {/* Rentang Jam Kerja */}
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 }}>
-            <Text style={styles.formLabel}>Rentang Jam Kegiatan</Text>
-            <Text style={[styles.regulerLimitText, isOvertimeAllowed && { color: colors.secondary, fontWeight: '700' }]}>
-              {isOvertimeAllowed ? 'Mode Lembur (s.d. 23:59 WIB)' : `Batas Kerja: s.d. ${workEndTime} WIB`}
+            <Text style={styles.hint}>
+              {isOvertimeAllowed ? 'Lembur atau hari libur, boleh sampai 23:59 WIB.' : `Paling lambat pukul ${workEndTime} WIB.`}
             </Text>
+            <View style={styles.slotRow}>
+              {(isOvertimeAllowed
+                ? [
+                    ['08:00', '12:00'],
+                    ['13:00', '17:00'],
+                    ['17:00', '19:00'],
+                    ['19:00', '21:00'],
+                  ]
+                : [
+                    ['08:00', '10:00'],
+                    ['10:00', '12:00'],
+                    ['13:00', '15:00'],
+                    ['15:00', workEndTime || '17:00'],
+                  ]
+              ).map(([s, e]) => {
+                const on = startTime === s && endTime === e;
+                return (
+                  <TouchableOpacity
+                    key={`${s}-${e}`}
+                    onPress={() => {
+                      void select();
+                      setStartTime(s);
+                      setEndTime(e);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                    style={[styles.slot, on && styles.slotOn]}
+                  >
+                    <Text style={[styles.slotText, on && styles.slotTextOn]}>{s} - {e}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
 
-          <View style={styles.timeInputsRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.subLabel}>Jam Mulai</Text>
-              <TextInput
-                style={styles.timeInput}
-                value={startTime}
-                onChangeText={setStartTime}
-                placeholder="08:00"
-                placeholderTextColor={colors.faint}
-              />
-            </View>
-            <View style={{ alignSelf: 'center', marginTop: 18, paddingHorizontal: 6 }}>
-              <Text style={{ color: colors.muted, fontWeight: '700' }}>—</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.subLabel}>Jam Selesai</Text>
-              <TextInput
-                style={styles.timeInput}
-                value={endTime}
-                onChangeText={setEndTime}
-                placeholder="10:00"
-                placeholderTextColor={colors.faint}
-              />
-            </View>
+          <View>
+            <Text style={styles.label}>Proyek atau bidang tugas (opsional)</Text>
+            <TextInput
+              style={styles.input}
+              value={selectedProject}
+              onChangeText={setSelectedProject}
+              placeholder="Contoh: Perawatan gedung"
+              placeholderTextColor={colors.muted}
+              accessibilityLabel="Proyek atau bidang tugas"
+            />
           </View>
 
-          {/* Shortcut Jam Populer */}
-          <View style={styles.quickTimeSlots}>
-            {(isOvertimeAllowed
-              ? [
-                  ['08:00', '12:00'],
-                  ['13:00', '17:00'],
-                  ['17:00', '19:00'],
-                  ['19:00', '21:00'],
-                ]
-              : [
-                  ['08:00', '10:00'],
-                  ['10:00', '12:00'],
-                  ['13:00', '15:00'],
-                  ['15:00', workEndTime || '17:00'],
-                ]
-            ).map(([s, e]) => (
-              <TouchableOpacity
-                key={`${s}-${e}`}
-                onPress={() => {
-                  void select();
-                  setStartTime(s);
-                  setEndTime(e);
-                }}
-                style={[
-                  styles.quickSlotBtn,
-                  startTime === s && endTime === e && styles.quickSlotBtnActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.quickSlotText,
-                    startTime === s && endTime === e && styles.quickSlotTextActive,
-                  ]}
+          <View>
+            <Text style={styles.label}>Foto kegiatan (opsional)</Text>
+            {photoUri ? (
+              <View style={styles.attachedRow}>
+                <Image source={{ uri: photoUri }} style={styles.attachedPhoto} />
+                <Text style={styles.attachedName} numberOfLines={1}>{photoName}</Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    void select();
+                    setPhotoUri(null);
+                    setPhotoName('');
+                  }}
+                  style={styles.entryAction}
+                  accessibilityRole="button"
                 >
-                  {s} - {e}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {/* Deskripsi Kegiatan */}
-          <Text style={[styles.formLabel, { marginTop: 14 }]}>Deskripsi Kegiatan (Wajib)</Text>
-          <TextInput
-            style={styles.descInput}
-            multiline
-            numberOfLines={4}
-            value={description}
-            onChangeText={setDescription}
-            placeholder="Jelaskan progres tugas atau aktivitas kerja yang Anda lakukan..."
-            placeholderTextColor={colors.faint}
-          />
-
-          {/* Lampiran Foto (Opsional) */}
-          <Text style={[styles.formLabel, { marginTop: 14 }]}>Foto Kegiatan (Opsional)</Text>
-          {photoUri ? (
-            <View style={styles.attachedPhotoCard}>
-              <Image source={{ uri: photoUri }} style={styles.attachedPhotoPreview} />
-              <View style={{ flex: 1, marginLeft: 10 }}>
-                <Text style={styles.attachedPhotoName} numberOfLines={1}>{photoName}</Text>
-                <Text style={styles.attachedPhotoSub}>✓ Foto siap dilampirkan</Text>
+                  <Text style={[styles.link, { color: colors.danger }]}>Hapus foto</Text>
+                </TouchableOpacity>
               </View>
-              <TouchableOpacity
-                onPress={() => {
-                  void select();
-                  setPhotoUri(null);
-                  setPhotoName('');
-                }}
-                style={styles.removePhotoBtn}
-              >
-                <Feather name="x" size={16} color={colors.danger} />
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <TouchableOpacity
-                activeOpacity={0.8}
-                onPress={handleTakePhoto}
-                style={[styles.pickPhotoBtn, { flex: 1 }]}
-              >
-                <Feather name="camera" size={15} color={colors.primary} style={{ marginRight: 6 }} />
-                <Text style={styles.pickPhotoBtnText}>Ambil Foto</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                activeOpacity={0.8}
-                onPress={handlePickGallery}
-                style={[styles.pickPhotoBtn, { flex: 1 }]}
-              >
-                <Feather name="image" size={15} color={colors.primary} style={{ marginRight: 6 }} />
-                <Text style={styles.pickPhotoBtnText}>Pilih Galeri</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          <View style={styles.gpsNoticeRow}>
-            <Feather name="navigation" size={13} color={colors.primaryDark} style={{ marginRight: 6 }} />
-            <Text style={styles.gpsNoticeText}>
-              Koordinat GPS posisi saat ini otomatis terekam sebagai validasi lokasi kerja.
-            </Text>
+            ) : (
+              <View style={styles.formRow}>
+                <Button title="Ambil foto" icon="camera" variant="outline" fullWidth={false} style={{ flex: 1 }} onPress={handleTakePhoto} />
+                <Button title="Dari galeri" icon="image" variant="outline" fullWidth={false} style={{ flex: 1 }} onPress={handlePickGallery} />
+              </View>
+            )}
+            <Text style={styles.hint}>Lokasi Anda saat ini ikut tersimpan bersama catatan ini.</Text>
           </View>
 
-          {/* Tombol Aksi */}
-          <View style={{ marginTop: 20, flexDirection: 'row', gap: 10 }}>
-            <Button
-              title="Batal"
-              variant="outline"
-              style={{ flex: 1 }}
-              onPress={() => setIsModalOpen(false)}
-            />
-            <Button
-              title={submitting ? 'Menyimpan...' : 'Simpan Kegiatan'}
-              variant="primary"
-              loading={submitting}
-              style={{ flex: 1 }}
-              onPress={handleSubmit}
-            />
+          {/* Di dekat tombol: di atas form pesannya tergulung keluar layar */}
+          {formError && <Text style={styles.formError} accessibilityRole="alert">{formError}</Text>}
+
+          <View style={styles.formRow}>
+            <Button title="Batal" variant="outline" fullWidth={false} style={{ flex: 1 }} onPress={() => setIsModalOpen(false)} />
+            <Button title="Simpan" loading={submitting} fullWidth={false} style={{ flex: 2 }} onPress={handleSubmit} />
           </View>
-        </ScrollView>
+        </View>
       </Modal>
 
-      {/* Modal Preview Foto Penuh */}
-      <Modal
-        visible={!!previewPhotoUrl}
-        onClose={() => setPreviewPhotoUrl(null)}
-        title="Dokumentasi Kegiatan"
-      >
-        <View style={{ alignItems: 'center', paddingVertical: 10 }}>
-          {previewPhotoUrl && (
-            <Image
-              source={{ uri: previewPhotoUrl }}
-              style={{ width: '100%', height: 320, borderRadius: radius.md }}
-              resizeMode="contain"
-            />
-          )}
-        </View>
+      <Modal visible={!!previewPhotoUrl} onClose={() => setPreviewPhotoUrl(null)} title="Foto kegiatan">
+        {previewPhotoUrl && (
+          <Image source={{ uri: previewPhotoUrl }} style={styles.fullPhoto} resizeMode="contain" />
+        )}
       </Modal>
 
       {/* Modal Kamera Pengambilan Foto Langsung */}
@@ -789,17 +635,8 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
           setPhotoName(`kegiatan_${Date.now()}.jpg`);
           setIsCameraOpen(false);
         }}
-        attendanceTypeLabel="Dokumentasi Kegiatan"
-        metadata={{
-          userName: user.fullName,
-          department: user.department || 'Operasional',
-          companyName: user.companyName || 'PresensiPro',
-          sessionLabel: 'FOTO KEGIATAN',
-          statusLabel: selectedProject.trim() || 'Aktivitas Kerja',
-          officeName: 'Lokasi Kerja',
-          distanceText: '',
-          deviceModel: user.deviceModel,
-        }}
+        attendanceTypeLabel="Foto kegiatan"
+        stamp={{ title: 'Foto kegiatan', color: colors.primary, place: selectedProject.trim() || 'Kegiatan kerja', name: user.fullName }}
       />
 
       {/* Confirm Dialog Hapus */}
@@ -810,8 +647,8 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
           setDeleteTargetId(null);
         }}
         onConfirm={handleConfirmDelete}
-        title="Hapus Catatan Kegiatan"
-        message="Apakah Anda yakin ingin menghapus catatan kegiatan ini? Data jam kerja akan otomatis disesuaikan."
+        title="Hapus catatan kegiatan?"
+        message="Catatan ini akan dihapus dan jam kerjanya tidak dihitung lagi."
         confirmText="Hapus"
         cancelText="Batal"
         icon="trash-2"
@@ -822,551 +659,90 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
-  container: {
+  container: { flex: 1, backgroundColor: colors.background },
+  header: { width: '100%', maxWidth: 680, alignSelf: 'center', paddingHorizontal: spacing.lg, paddingTop: spacing.lg, paddingBottom: spacing.md },
+  split: { flex: 1, flexDirection: 'row', width: '100%', maxWidth: 1180, alignSelf: 'center', paddingHorizontal: 32, gap: 56 },
+  headerWide: { width: 460, alignSelf: 'flex-start', paddingHorizontal: 0, paddingTop: 40 },
+  scrollListWide: { maxWidth: undefined, paddingHorizontal: 0, paddingTop: 40 },
+  titleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', justifyContent: 'space-between' },
+  title: { fontSize: fontSize.xxl, fontWeight: '600', color: colors.ink },
+  dateRow: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm, marginHorizontal: -10 },
+  stepDayBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  dateTextWrap: { flex: 1, alignItems: 'center' },
+  dateText: { fontSize: fontSize.md, fontWeight: '600', color: colors.ink },
+  link: { fontSize: fontSize.sm, fontWeight: '500', color: colors.primaryDark },
+
+  weekStrip: { flexDirection: 'row', gap: 4, marginTop: spacing.xs },
+  weekDay: {
     flex: 1,
-    backgroundColor: colors.background,
-  },
-  headerCard: {
-    backgroundColor: colors.surface,
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  headerTopRow: {
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  headerSubtitle: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.primary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  headerTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: colors.ink,
-    marginTop: 1,
-  },
-  addBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.primary,
-    paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: 'transparent',
   },
-  addBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
+  weekDayToday: { borderColor: colors.primary },
+  weekDaySelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  weekDayName: { fontSize: fontSize.xs, color: colors.muted },
+  weekDayNum: { fontSize: fontSize.lg, fontWeight: '600', color: colors.ink, fontVariant: ['tabular-nums'] },
+  weekDayHours: { fontSize: fontSize.xs, color: colors.muted, fontVariant: ['tabular-nums'] },
+  hoursText: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted, marginTop: spacing.md },
+  hoursValue: { fontWeight: '700', color: colors.ink, fontVariant: ['tabular-nums'] },
 
-  // Date Stepper Row
-  dateStepperRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 14,
-    marginBottom: 8,
-  },
-  stepDayBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surfaceSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  currentDateDisplay: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  currentDateText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  todayPill: {
-    backgroundColor: colors.primarySoft,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: radius.sm,
-    marginLeft: 6,
-  },
-  todayPillText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: colors.primaryDark,
-  },
-  jumpTodayBtn: {
-    marginLeft: 6,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surfaceSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  jumpTodayText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.primary,
-  },
+  scrollList: { width: '100%', maxWidth: 680, alignSelf: 'center', paddingHorizontal: spacing.lg, paddingBottom: 40 },
+  loadingBox: { padding: 30, alignItems: 'center', gap: 8 },
+  emptyTitle: { fontSize: fontSize.md, fontWeight: '600', color: colors.ink },
+  emptyDesc: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted, marginTop: 4 },
 
-  // Date Ribbon
-  dateRibbonRow: {
-    flexDirection: 'row',
-    gap: 6,
-    marginTop: 4,
-  },
-  ribbonItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    borderRadius: radius.md,
-    backgroundColor: colors.surfaceSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  ribbonItemSelected: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  ribbonItemToday: {
-    borderColor: colors.primary,
-  },
-  ribbonDayName: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: colors.muted,
-  },
-  ribbonDayNameToday: {
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
-  ribbonDayNum: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: colors.ink,
-    marginTop: 2,
-  },
-  ribbonDayNumToday: {
-    color: colors.primaryDark,
-  },
-  ribbonTextActive: {
-    color: '#FFFFFF',
-  },
-  ribbonDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    marginTop: 3,
-  },
+  listCard: { paddingVertical: 0 },
+  entry: { flexDirection: 'row', paddingTop: spacing.lg, paddingBottom: spacing.xs },
+  entryRule: { borderTopWidth: 1, borderTopColor: colors.border },
+  entryTime: { width: 64 },
+  entryStart: { fontSize: fontSize.md, lineHeight: 24, fontWeight: '600', color: colors.ink, fontVariant: ['tabular-nums'] },
+  entryEnd: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted, fontVariant: ['tabular-nums'] },
+  entryBody: { flex: 1, minWidth: 0 },
+  entryDesc: { fontSize: fontSize.md, lineHeight: 24, color: colors.ink },
+  entryMeta: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted },
+  entryPhoto: { width: 132, height: 88, borderRadius: radius.sm, marginTop: spacing.sm, backgroundColor: colors.surfaceSoft },
+  entryActions: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.lg },
+  entryAction: { minHeight: 44, justifyContent: 'center' },
 
-  // Hours Stat
-  hoursBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 12,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  hoursStatBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  hoursStatText: {
-    fontSize: 12,
-    color: colors.muted,
-  },
-  targetPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radius.full,
-  },
-  targetPillDone: {
-    backgroundColor: '#DCFCE7',
-  },
-  targetPillPending: {
-    backgroundColor: '#FEF3C7',
-  },
-  targetPillText: {
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  targetTextDone: {
-    color: '#166534',
-  },
-  targetTextPending: {
-    color: '#B45309',
-  },
-
-  // Scroll List
-  scrollList: {
-    padding: 16,
-    paddingBottom: 40,
-    gap: 12,
-  },
-  feedHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 4,
-  },
-  feedSectionTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  feedCount: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.muted,
-  },
-  loadingBox: {
-    padding: 30,
-    alignItems: 'center',
-    gap: 8,
-  },
-  loadingText: {
-    fontSize: 12,
-    color: colors.muted,
-  },
-  emptyCard: {
-    backgroundColor: colors.surface,
-    padding: 24,
-    borderRadius: radius.lg,
-    alignItems: 'center',
+  form: { gap: spacing.lg },
+  formDate: { fontSize: fontSize.sm, color: colors.muted },
+  formRow: { flexDirection: 'row', gap: spacing.sm },
+  label: { fontSize: fontSize.sm, fontWeight: '500', color: colors.ink, marginBottom: spacing.xs },
+  hint: { fontSize: fontSize.xs, lineHeight: 19, color: colors.muted, marginTop: spacing.xs },
+  input: {
+    minHeight: touch.inputMinHeight,
     borderWidth: 1,
-    borderColor: colors.border,
-  },
-  emptyIconCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: colors.surfaceSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-  emptyTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  emptyDesc: {
-    fontSize: 12,
-    color: colors.muted,
-    textAlign: 'center',
-    marginTop: 4,
-    lineHeight: 18,
-  },
-
-  // Activity Card
-  activityCard: {
-    backgroundColor: colors.surface,
-    padding: 14,
+    borderColor: colors.muted,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: 8,
-  },
-  cardTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  cardHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-  },
-  activityIconCircle: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  activityTimeText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  cleanDurationText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.primary,
-  },
-  deleteActionBtn: {
-    padding: 4,
-  },
-  activityDescription: {
-    fontSize: 13,
-    color: colors.ink,
-    lineHeight: 20,
-  },
-  projectTagRow: {
-    flexDirection: 'row',
-    marginTop: 2,
-  },
-  projectTagPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.primarySoft,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-  },
-  projectTagText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.primaryDark,
-  },
-  projectScrollRow: {
-    gap: 8,
-    paddingVertical: 4,
-  },
-  projectChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surfaceSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  projectChipActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  projectChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.muted,
-  },
-  projectChipTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  photoContainer: {
-    marginTop: 4,
-  },
-  photoThumbnailWrap: {
-    position: 'relative',
-    width: 120,
-    height: 80,
-    borderRadius: radius.sm,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  photoThumbnail: {
-    width: '100%',
-    height: '100%',
-  },
-  photoOverlayBadge: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: 'rgba(15, 23, 42, 0.65)',
-    paddingVertical: 2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  photoOverlayText: {
-    fontSize: 9,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  locationLinkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 2,
-  },
-  locationLinkText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.primary,
-    textDecorationLine: 'underline',
-  },
-
-  // Modal
-  modalScroll: {
-    maxHeight: 520,
-  },
-  modalScrollContent: {
-    gap: 12,
-    paddingBottom: 20,
-  },
-  modalBody: {
-    gap: 10,
-  },
-  projectInput: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 13,
-    color: colors.ink,
-  },
-  formErrorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FEE2E2',
-    borderWidth: 1,
-    borderColor: '#FCA5A5',
-    padding: 10,
-    borderRadius: radius.sm,
-  },
-  formErrorText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.danger,
-    flex: 1,
-  },
-  formLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  regulerLimitText: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: colors.muted,
-  },
-  subLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.muted,
-    marginBottom: 4,
-  },
-  timeInputsRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  timeInput: {
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.ink,
-    backgroundColor: colors.surface,
-    textAlign: 'center',
-  },
-  quickTimeSlots: {
-    flexDirection: 'row',
-    gap: 6,
-    flexWrap: 'wrap',
-    marginTop: 2,
-  },
-  quickSlotBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surfaceSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  quickSlotBtnActive: {
-    backgroundColor: colors.primarySoft,
-    borderColor: colors.primary,
-  },
-  quickSlotText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.muted,
-  },
-  quickSlotTextActive: {
-    color: colors.primaryDark,
-    fontWeight: '700',
-  },
-  descInput: {
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    padding: 12,
-    fontSize: 13,
-    color: colors.ink,
-    backgroundColor: colors.surface,
-    textAlignVertical: 'top',
-    minHeight: 80,
-  },
-  pickPhotoBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: colors.primary,
-    borderRadius: radius.md,
+    paddingHorizontal: 14,
     paddingVertical: 12,
-    backgroundColor: colors.primarySoft + '40',
+    fontSize: fontSize.md,
+    color: colors.ink,
+    backgroundColor: colors.surface,
   },
-  pickPhotoBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.primaryDark,
-  },
-  attachedPhotoCard: {
-    flexDirection: 'row',
+  inputMultiline: { minHeight: 92, textAlignVertical: 'top' },
+  inputTime: { width: '100%', fontVariant: ['tabular-nums'] },
+  inputError: { borderColor: colors.danger },
+  slotRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: spacing.sm },
+  slot: {
+    flexGrow: 1,
+    flexBasis: '45%',
+    minHeight: 44,
     alignItems: 'center',
-    backgroundColor: colors.surfaceSoft,
+    justifyContent: 'center',
+    borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.md,
-    padding: 8,
   },
-  attachedPhotoPreview: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.sm,
-  },
-  attachedPhotoName: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  attachedPhotoSub: {
-    fontSize: 10,
-    color: colors.muted,
-    marginTop: 2,
-  },
-  removePhotoBtn: {
-    padding: 6,
-  },
-  gpsNoticeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surfaceSoft,
-    padding: 8,
-    borderRadius: radius.sm,
-    marginTop: 4,
-  },
-  gpsNoticeText: {
-    fontSize: 10,
-    color: colors.muted,
-    flex: 1,
-  },
+  slotOn: { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+  slotText: { fontSize: fontSize.sm, color: colors.ink, fontVariant: ['tabular-nums'] },
+  slotTextOn: { color: colors.primaryDark, fontWeight: '600' },
+  attachedRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  attachedPhoto: { width: 52, height: 52, borderRadius: radius.sm },
+  attachedName: { flex: 1, fontSize: fontSize.sm, color: colors.ink },
+  formError: { fontSize: fontSize.sm, lineHeight: 22, fontWeight: '500', color: colors.dangerInk },
+  fullPhoto: { width: '100%', height: 320, borderRadius: radius.md },
 });

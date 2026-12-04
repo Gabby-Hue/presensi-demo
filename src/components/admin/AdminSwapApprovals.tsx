@@ -1,24 +1,27 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import {
+  ActivityIndicator,
+  StyleSheet,
+  View,
+} from 'react-native';
+import { Text } from '../ui/Text';
 import { ShiftSwap, UserProfile, WorkShift } from '../../types/attendance';
 import { AttendanceService } from '../../services/attendanceService';
+import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
-import { colors, fontSize, radius } from '../../theme';
+import { readableDates } from './LeaveDetailModal';
+import { colors, fontSize, spacing } from '../../theme';
 import { select, succeed, fail } from '../../services/feedbackService';
 import { todayWIB } from '../../utils/dates';
-import { DAY_LABELS, weekdayOf } from '../../utils/shifts';
+import { weekdayOf } from '../../utils/shifts';
 
 interface Props {
   currentAdmin: UserProfile;
   users: UserProfile[];
 }
 
-const fmtDate = (d: string) => {
-  const [y, m, day] = d.split('-').map(Number);
-  const bulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'][m - 1];
-  return DAY_LABELS[weekdayOf(d)] + ', ' + day + ' ' + bulan + ' ' + y;
-};
+const DAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const fmtDate = (d: string) => DAYS[weekdayOf(d)] + ', ' + readableDates(d);
 
 /** Persetujuan tukar shift; pengajuan karyawan langsung masuk ke sini (status pending_admin). */
 export const AdminSwapApprovals: React.FC<Props> = ({ currentAdmin, users }) => {
@@ -52,9 +55,9 @@ export const AdminSwapApprovals: React.FC<Props> = ({ currentAdmin, users }) => 
 
   const name = (id: string) => users.find((u) => u.id === id)?.fullName || 'Karyawan';
   const shiftLabel = (id?: string | null, off?: boolean) => {
-    if (off) return 'Libur';
+    if (off) return 'libur';
     const s = shifts.find((x) => x.id === id);
-    return s ? s.name + ' ' + s.startTime + '-' + s.endTime : 'Jam kantor';
+    return s ? s.name + ' (' + s.startTime + ' sampai ' + s.endTime + ')' : 'jam kantor';
   };
 
   const decide = async (s: ShiftSwap, to: 'approved' | 'rejected') => {
@@ -76,12 +79,18 @@ export const AdminSwapApprovals: React.FC<Props> = ({ currentAdmin, users }) => 
   const pending = swaps.filter((s) => s.status === 'pending_admin').sort((a, b) => a.swapDate.localeCompare(b.swapDate));
   const decided = swaps.filter((s) => s.status !== 'pending_admin').slice(0, 8);
 
+  const swapLine = (who: string, from: string, to: string) => (
+    <Text style={styles.line}>
+      <Text style={styles.person}>{who}</Text> dari {from} menjadi <Text style={styles.person}>{to}</Text>
+    </Text>
+  );
+
   return (
     <Card
-      title={'Tukar Shift' + (pending.length ? ' (' + pending.length + ')' : '')}
-      subtitle="Pengajuan langsung dari karyawan. Rekannya sudah diberi tahu dan bisa menolak sebelum Anda memutuskan."
-      icon="repeat"
-      style={{ marginTop: 14 }}
+      title="Tukar shift"
+      subtitle={pending.length
+        ? `${pending.length} pengajuan. Rekannya sudah diberi tahu dan masih bisa menolak.`
+        : undefined}
     >
       {loading ? (
         <ActivityIndicator color={colors.primary} style={{ marginVertical: 12 }} />
@@ -91,43 +100,35 @@ export const AdminSwapApprovals: React.FC<Props> = ({ currentAdmin, users }) => 
           {pending.length === 0 ? (
             <Text style={styles.empty}>Tidak ada tukar shift yang menunggu persetujuan.</Text>
           ) : (
-            pending.map((s) => (
-              <View key={s.id} style={styles.item}>
-                <Text style={styles.date}>{fmtDate(s.swapDate)}{s.department ? ' · ' + s.department : ''}</Text>
-                <View style={styles.swapLine}>
-                  <Text style={styles.person} numberOfLines={1}>{name(s.requesterId)}</Text>
-                  <Text style={styles.shift} numberOfLines={1}>{shiftLabel(s.requesterShiftId, s.requesterOff)}</Text>
-                  <Feather name="arrow-right" size={13} color={colors.muted} />
-                  <Text style={styles.shiftNew} numberOfLines={1}>{shiftLabel(s.partnerShiftId, s.partnerOff)}</Text>
+            pending.map((s) => {
+              const mine = shiftLabel(s.requesterShiftId, s.requesterOff);
+              const theirs = shiftLabel(s.partnerShiftId, s.partnerOff);
+              return (
+                <View key={s.id} style={styles.item}>
+                  <View style={styles.itemBody}>
+                    <Text style={styles.line}>{fmtDate(s.swapDate)}{s.department ? ', ' + s.department : ''}</Text>
+                    {swapLine(name(s.requesterId), mine, theirs)}
+                    {swapLine(name(s.partnerId), theirs, mine)}
+                    {s.note ? <Text style={styles.note}>Alasan: {s.note}</Text> : null}
+                  </View>
+                  <View style={styles.actions}>
+                    <Button title="Tolak" variant="outline" fullWidth={false} style={styles.btn} disabled={busyId === s.id} onPress={() => decide(s, 'rejected')} />
+                    <Button title="Setujui" fullWidth={false} style={styles.btn} loading={busyId === s.id} onPress={() => decide(s, 'approved')} />
+                  </View>
                 </View>
-                <View style={styles.swapLine}>
-                  <Text style={styles.person} numberOfLines={1}>{name(s.partnerId)}</Text>
-                  <Text style={styles.shift} numberOfLines={1}>{shiftLabel(s.partnerShiftId, s.partnerOff)}</Text>
-                  <Feather name="arrow-right" size={13} color={colors.muted} />
-                  <Text style={styles.shiftNew} numberOfLines={1}>{shiftLabel(s.requesterShiftId, s.requesterOff)}</Text>
-                </View>
-                {s.note ? <Text style={styles.note}>Alasan: {s.note}</Text> : null}
-                <View style={styles.row}>
-                  <TouchableOpacity style={[styles.btnGhost, { flex: 1 }]} disabled={busyId === s.id} onPress={() => decide(s, 'rejected')}>
-                    <Text style={styles.btnGhostText}>Tolak</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={[styles.btn, { flex: 1 }, busyId === s.id && { opacity: 0.6 }]} disabled={busyId === s.id} onPress={() => decide(s, 'approved')}>
-                    {busyId === s.id ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.btnText}>Setujui</Text>}
-                  </TouchableOpacity>
-                </View>
-              </View>
-            ))
+              );
+            })
           )}
 
           {decided.length > 0 && (
-            <View style={{ marginTop: 12 }}>
+            <View style={styles.history}>
               <Text style={styles.label}>Keputusan terakhir</Text>
               {decided.map((s) => (
                 <View key={s.id} style={styles.histRow}>
-                  <Text style={styles.histText} numberOfLines={1}>
-                    {fmtDate(s.swapDate)} · {name(s.requesterId)} dan {name(s.partnerId)}
+                  <Text style={styles.histText}>
+                    {name(s.requesterId)} dan {name(s.partnerId)}, {fmtDate(s.swapDate)}
                   </Text>
-                  <Text style={[styles.histStatus, { color: s.status === 'approved' ? colors.success : colors.danger }]}>
+                  <Text style={[styles.histStatus, { color: s.status === 'approved' ? colors.successInk : colors.dangerInk }]}>
                     {s.status === 'approved' ? 'Disetujui' : 'Ditolak'}
                   </Text>
                 </View>
@@ -141,22 +142,26 @@ export const AdminSwapApprovals: React.FC<Props> = ({ currentAdmin, users }) => 
 };
 
 const styles = StyleSheet.create({
-  error: { color: colors.danger, fontSize: fontSize.xs, fontWeight: '600', marginBottom: 8 },
-  empty: { fontSize: fontSize.sm, color: colors.muted, paddingVertical: 6 },
-  item: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 12, marginBottom: 10, gap: 4 },
-  date: { fontSize: fontSize.sm, fontWeight: '800', color: colors.ink, marginBottom: 2 },
-  swapLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  person: { width: 110, fontSize: fontSize.xs, fontWeight: '700', color: colors.ink },
-  shift: { flexShrink: 1, fontSize: fontSize.xs, color: colors.muted },
-  shiftNew: { flexShrink: 1, fontSize: fontSize.xs, fontWeight: '700', color: colors.primaryDark },
-  note: { fontSize: fontSize.xs, color: colors.muted, fontStyle: 'italic', marginTop: 2 },
-  row: { flexDirection: 'row', gap: 8, marginTop: 8 },
-  btn: { backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: 10, alignItems: 'center', justifyContent: 'center' },
-  btnText: { color: '#FFFFFF', fontWeight: '700', fontSize: fontSize.sm },
-  btnGhost: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingVertical: 10, alignItems: 'center', backgroundColor: '#FFFFFF' },
-  btnGhostText: { color: colors.ink, fontWeight: '700', fontSize: fontSize.sm },
-  label: { fontSize: fontSize.xs, fontWeight: '700', color: colors.muted, marginBottom: 4 },
-  histRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.surfaceSoft },
-  histText: { flex: 1, fontSize: fontSize.xs, color: colors.ink },
-  histStatus: { fontSize: 11, fontWeight: '700' },
+  error: { color: colors.dangerInk, fontSize: fontSize.sm, marginBottom: spacing.sm },
+  empty: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
+  item: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  itemBody: { flexGrow: 1, flexShrink: 1, flexBasis: 280, minWidth: 0, gap: 2 },
+  line: { fontSize: fontSize.sm, color: colors.ink, lineHeight: 23 },
+  person: { fontWeight: '600' },
+  note: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
+  actions: { flexDirection: 'row', flexGrow: 1, flexBasis: 240, maxWidth: 360, gap: spacing.sm },
+  btn: { flex: 1 },
+  history: { marginTop: spacing.md },
+  label: { fontSize: fontSize.sm, fontWeight: '600', color: colors.ink, marginBottom: spacing.xs },
+  histRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.border },
+  histText: { flex: 1, fontSize: fontSize.sm, color: colors.ink, lineHeight: 22 },
+  histStatus: { fontSize: fontSize.sm, fontWeight: '600' },
 });

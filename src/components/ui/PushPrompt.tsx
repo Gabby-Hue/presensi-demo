@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  StyleSheet,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Text } from './Text';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, radius } from '../../theme';
@@ -51,7 +56,6 @@ export const PushPrompt: React.FC<{ userId: string }> = ({ userId }) => {
 
   return (
     <View style={styles.box}>
-      <Feather name="bell" size={18} color={colors.primary} style={{ marginTop: 2 }} />
       <View style={{ flex: 1, gap: 8 }}>
         <Text style={styles.title}>Aktifkan notifikasi</Text>
         <Text style={styles.text}>
@@ -74,9 +78,9 @@ export const PushPrompt: React.FC<{ userId: string }> = ({ userId }) => {
 };
 
 const styles = StyleSheet.create({
-  box: { flexDirection: 'row', gap: 10, padding: 14, marginBottom: 14, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.primaryBorder, backgroundColor: colors.primarySoft },
-  title: { fontSize: fontSize.sm, fontWeight: '800', color: colors.ink },
-  text: { fontSize: fontSize.xs, color: colors.ink, lineHeight: 18 },
-  btn: { alignSelf: 'flex-start', backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: 10, paddingHorizontal: 18 },
-  btnText: { color: '#FFFFFF', fontSize: fontSize.sm, fontWeight: '700' },
+  box: { flexDirection: 'row', gap: 10, padding: 14, marginBottom: 20, borderRadius: radius.lg, backgroundColor: colors.primarySoft },
+  title: { fontSize: fontSize.sm, fontWeight: '600', color: colors.ink },
+  text: { fontSize: fontSize.sm, color: colors.ink, lineHeight: 22 },
+  btn: { alignSelf: 'flex-start', backgroundColor: colors.primary, borderRadius: radius.md, minHeight: 44, justifyContent: 'center', paddingHorizontal: 18 },
+  btnText: { color: colors.surface, fontSize: fontSize.sm, fontWeight: '600' },
 });

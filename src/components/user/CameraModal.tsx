@@ -1,5 +1,4 @@
-// Hallmark Component · CameraModal (Viewfinder Verification)
-// Anti-AI-slop: Authentic photographic viewfinder, zero cybernetic grids, locked tokens.
+// Kamera untuk foto presensi, kegiatan, dan profil. Stempel di foto digambar oleh drawStamp.
 
 import React, { createElement, useEffect, useRef, useState } from 'react';
 import {
@@ -7,28 +6,24 @@ import {
   Modal,
   Platform,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Text } from '../ui/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Button } from '../ui/Button';
 import { Feather } from '@expo/vector-icons';
-import { colors, fontSize, radius, spacing } from '../../theme';
+import { colors, fontFamily, fontSize, radius, spacing } from '../../theme';
+import { clockWIB } from '../../utils/rail';
 import { tap } from '../../services/feedbackService';
 
-export interface AttendancePhotoMetadata {
-  userName?: string;
-  department?: string;
-  companyName?: string;
-  sessionLabel?: string;
-  statusLabel?: string;
-  officeName?: string;
-  distanceText?: string;
-  latitude?: number;
-  longitude?: number;
-  deviceModel?: string;
+/** Isi stempel di bawah foto. */
+export interface PhotoStamp {
+  title: string; // 'Masuk', 'Pulang', 'Foto kegiatan'
+  color: string;
+  place: string;
+  name: string;
 }
 
 interface CameraModalProps {
@@ -36,129 +31,33 @@ interface CameraModalProps {
   onClose: () => void;
   onConfirmPhoto: (photoUri: string) => void;
   attendanceTypeLabel: string;
-  metadata?: AttendancePhotoMetadata;
+  stamp?: PhotoStamp;
 }
 
-function drawRoundRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
+const PHOTO = { w: 480, h: 640, strip: 136 };
 
-function drawWatermark(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  metadata: AttendancePhotoMetadata,
-  attendanceTypeLabel: string
-) {
+/** Stempel digambar di bawah foto, bukan di atasnya, supaya wajah tidak tertutup. */
+function drawStamp(ctx: CanvasRenderingContext2D, s: PhotoStamp) {
   const now = new Date();
-  const dateStr = now.toLocaleDateString('id-ID', {
-    weekday: 'long',
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
-  const timeStr = now.toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
-  const fullTimestamp = `${dateStr} • ${timeStr} WIB`;
-
-  const scale = Math.max(1, width / 640);
-  const paddingX = Math.round(14 * scale);
-  const stripHeight = Math.round(112 * scale);
-  const startY = height - stripHeight;
-
-  // 1. Solid Dark Slate Background (100% Solid Opaque, TIDAK transparan)
-  ctx.fillStyle = '#0F172A';
-  ctx.fillRect(0, startY, width, stripHeight);
-
-  // 2. Hairline Divider Elegan (Bukan border biru tebal!)
-  ctx.fillStyle = '#1E293B';
-  ctx.fillRect(0, startY, width, Math.max(1, Math.round(1 * scale)));
-
-  // 3. Header Baris 1: Badge PresensiPro + Badge Sesi Presensi
-  const isPulang = (metadata.sessionLabel || attendanceTypeLabel || '').toLowerCase().includes('pulang');
-  const sessionTag = metadata.sessionLabel || (isPulang ? 'PRESENSI PULANG' : 'PRESENSI MASUK');
-
-  // Kotak Badge PresensiPro (Putih Bersih dengan Rounded Corners)
-  const logoBoxW = Math.round(100 * scale);
-  const logoBoxH = Math.round(26 * scale);
-  const logoBoxX = paddingX;
-  const logoBoxY = startY + Math.round(10 * scale);
-
-  drawRoundRect(ctx, logoBoxX, logoBoxY, logoBoxW, logoBoxH, Math.round(5 * scale));
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fill();
-
-  ctx.font = `bold ${Math.round(11 * scale)}px sans-serif`;
-  ctx.fillStyle = '#0061A4';
-  ctx.fillText('PRESENSIPRO', logoBoxX + Math.round(8 * scale), logoBoxY + Math.round(17 * scale));
-
-  // Badge Sesi (Masuk: Hijau Emerald / Pulang: Oranye Sunset)
-  const badgeX = logoBoxX + logoBoxW + Math.round(8 * scale);
-  const badgeH = Math.round(24 * scale);
-  const badgePadX = Math.round(8 * scale);
-  ctx.font = `bold ${Math.round(10.5 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-  const textMetrics = ctx.measureText(sessionTag);
-  const badgeW = textMetrics.width + badgePadX * 2;
-
-  drawRoundRect(ctx, badgeX, logoBoxY + Math.round(1 * scale), badgeW, badgeH, Math.round(4 * scale));
-  ctx.fillStyle = isPulang ? '#D97706' : '#059669';
-  ctx.fill();
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillText(sessionTag, badgeX + badgePadX, logoBoxY + Math.round(17 * scale));
-
-  // Label Status (jika ada, misal Tepat Waktu / Terlambat)
-  if (metadata.statusLabel) {
-    const statusX = badgeX + badgeW + Math.round(8 * scale);
-    ctx.fillStyle = '#94A3B8';
-    ctx.font = `bold ${Math.round(10.5 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-    ctx.fillText(`• ${metadata.statusLabel.toUpperCase()}`, statusX, logoBoxY + Math.round(17 * scale));
-  }
-
-  // 4. Baris 2: Waktu & Tanggal Realtime Presisi
-  const timeY = startY + Math.round(54 * scale);
-  ctx.font = `bold ${Math.round(12.5 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillText(`Waktu: ${fullTimestamp}`, paddingX, timeY);
-
-  // 5. Baris 3: Nama Karyawan & Departemen
-  const nameY = startY + Math.round(72 * scale);
-  ctx.font = `${Math.round(10.5 * scale)}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-  ctx.fillStyle = '#E2E8F0';
-  const nameText = metadata.userName ? `${metadata.userName} (${metadata.department || 'Karyawan'})` : 'Karyawan Resmi';
-  const deviceText = metadata.deviceModel ? ` • Perangkat: ${metadata.deviceModel}` : '';
-  ctx.fillText(`Karyawan: ${nameText}${deviceText}`, paddingX, nameY);
-
-  // 6. Baris 4: Geofence & Koordinat GPS
-  const locY = startY + Math.round(90 * scale);
-  ctx.fillStyle = '#38BDF8';
-  const officeName = metadata.officeName || 'Kantor Cabang';
-  const distance = metadata.distanceText ? ` (${metadata.distanceText})` : '';
-  const coords =
-    metadata.latitude !== undefined && metadata.longitude !== undefined
-      ? ` • ${metadata.latitude.toFixed(6)}, ${metadata.longitude.toFixed(6)}`
-      : '';
-  ctx.fillText(`Lokasi: ${officeName}${distance}${coords}`, paddingX, locY);
+  const pad = 20;
+  const top = PHOTO.h;
+  const write = (text: string, x: number, y: number, font: string, color: string) => {
+    ctx.font = `${font} '${fontFamily}', sans-serif`;
+    ctx.fillStyle = color;
+    let t = text;
+    while (t.length > 1 && ctx.measureText(t).width > PHOTO.w - pad - x) t = t.slice(0, -2).trimEnd() + '…';
+    ctx.fillText(t, x, y);
+    return ctx.measureText(t).width;
+  };
+  ctx.fillStyle = colors.ink;
+  ctx.fillRect(0, top, PHOTO.w, PHOTO.strip);
+  const x = pad + write(clockWIB(now.toISOString()), pad, top + 62, '700 54px', colors.surface) + 16;
+  ctx.fillStyle = s.color;
+  ctx.fillRect(x, top + 20, 4, 46);
+  write(s.title, x + 18, top + 38, '600 22px', colors.surface);
+  write(now.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' }), x + 18, top + 64, '400 18px', colors.surface);
+  write(s.place, pad, top + 96, '400 18px', colors.surface);
+  write(s.name, pad, top + 120, '400 18px', colors.borderStrong);
 }
 
 export const CameraModal: React.FC<CameraModalProps> = ({
@@ -166,7 +65,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
   onClose,
   onConfirmPhoto,
   attendanceTypeLabel,
-  metadata,
+  stamp,
 }) => {
   const [permission, requestPermission] = useCameraPermissions();
   const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
@@ -207,14 +106,12 @@ export const CameraModal: React.FC<CameraModalProps> = ({
         }
 
         const canvas = document.createElement('canvas');
-        canvas.width = 480;
-        canvas.height = 640;
+        canvas.width = PHOTO.w;
+        canvas.height = PHOTO.h + (stamp ? PHOTO.strip : 0);
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-          if (metadata) {
-            drawWatermark(ctx, canvas.width, canvas.height, metadata, attendanceTypeLabel);
-          }
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, PHOTO.w, PHOTO.h);
+          if (stamp) drawStamp(ctx, stamp);
           const watermarkedUrl = canvas.toDataURL('image/jpeg', 0.88);
           setCapturedPhoto(watermarkedUrl);
           stopWebCamera();
@@ -258,7 +155,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
     } catch (err: any) {
       const msg = err.message || '';
       if (err.name === 'NotAllowedError' || msg.toLowerCase().includes('permission denied')) {
-        setWebError('Izin kamera diblokir browser. Silakan klik ikon gembok/setelan di kiri URL browser, ubah izin Kamera ke "Izinkan" (Allow), lalu refresh halaman.');
+        setWebError('Izin kamera sedang diblokir. Ketuk ikon gembok di sebelah alamat web, ubah Kamera menjadi "Izinkan", lalu muat ulang halaman.');
       } else {
         setWebError('Gagal mengakses kamera: ' + (msg || 'Izin kamera ditolak.'));
       }
@@ -309,9 +206,11 @@ export const CameraModal: React.FC<CameraModalProps> = ({
       if (Platform.OS === 'web') {
         // Web Canvas Snapshot (Dipangkas 3:4 portrait natural + anti-terpotong)
         const video = videoNodeRef.current;
-        if (video) {
-          const vw = video.videoWidth || 640;
-          const vh = video.videoHeight || 480;
+        // Sebelum gambar pertama datang, hasilnya hitam; tunggu paling lama 5 detik
+        for (let i = 0; video && video.readyState < 2 && i < 50; i++) await new Promise((r) => setTimeout(r, 100));
+        if (video && video.readyState >= 2) {
+          const vw = video.videoWidth;
+          const vh = video.videoHeight;
           const targetAspect = 3 / 4;
           const currentAspect = vw / vh;
 
@@ -325,30 +224,27 @@ export const CameraModal: React.FC<CameraModalProps> = ({
           }
 
           const canvas = document.createElement('canvas');
-          canvas.width = 480;
-          canvas.height = 640;
+          canvas.width = PHOTO.w;
+          canvas.height = PHOTO.h + (stamp ? PHOTO.strip : 0);
           const ctx = canvas.getContext('2d');
           if (ctx) {
             if (facing === 'front') {
               ctx.translate(canvas.width, 0);
               ctx.scale(-1, 1); // Flip horizontally for natural selfie orientation
-              ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+              ctx.drawImage(video, sx, sy, sw, sh, 0, 0, PHOTO.w, PHOTO.h);
               ctx.setTransform(1, 0, 0, 1, 0, 0); // Restore identity transform
             } else {
-              ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+              ctx.drawImage(video, sx, sy, sw, sh, 0, 0, PHOTO.w, PHOTO.h);
             }
 
-            // Stempel metadata watermark
-            if (metadata) {
-              drawWatermark(ctx, canvas.width, canvas.height, metadata, attendanceTypeLabel);
-            }
+            if (stamp) drawStamp(ctx, stamp);
 
             const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
             setCapturedPhoto(dataUrl);
             stopWebCamera();
           }
         } else {
-          setWebError('Kamera belum siap. Mohon tunggu...');
+          setWebError('Kamera belum mengirim gambar.');
         }
       } else {
         // Native Expo Camera Snapshot
@@ -360,7 +256,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
         }
       }
     } catch (e: any) {
-      setWebError('Gagal mengambil potret: ' + e.message);
+      setWebError('Gagal mengambil foto: ' + e.message);
     } finally {
       setCapturing(false);
     }
@@ -388,10 +284,19 @@ export const CameraModal: React.FC<CameraModalProps> = ({
     onClose();
   };
 
+  const renderGuide = () => (
+    <View style={styles.guideOverlay}>
+      <View style={styles.guideFrame} />
+      <Text style={styles.guideText}>
+        {facing === 'front' ? 'Posisikan wajah Anda di dalam bingkai' : 'Arahkan kamera ke objek atau lokasi kerja'}
+      </Text>
+    </View>
+  );
+
   // Helper renderer for Web Video Element in React Native Web
   const renderWebVideo = () => {
     return (
-      <View style={styles.webCameraContainer}>
+      <View style={{ flex: 1 }}>
         {/* Hidden Native Camera / File Input Fallback */}
         {createElement('input', {
           ref: fileInputRef,
@@ -403,38 +308,12 @@ export const CameraModal: React.FC<CameraModalProps> = ({
         })}
 
         {webError ? (
-          <View style={styles.webErrorBox}>
-            <View style={styles.webErrorIconWrap}>
-              <Feather name="camera" size={32} color={colors.primary} />
-            </View>
-            <Text style={styles.webErrorTitle}>Izin Kamera Browser Belum Aktif</Text>
-            <Text style={styles.webErrorText}>
-              Tenang, Anda tetap bisa langsung berfoto selfie menggunakan kamera bawaan ponsel tanpa perlu repot mengatur izin browser.
-            </Text>
-
-            <TouchableOpacity
-              activeOpacity={0.85}
-              style={styles.fallbackPrimaryBtn}
-              onPress={() => fileInputRef.current?.click()}
-            >
-              <Feather name="camera" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-              <Text style={styles.fallbackPrimaryBtnText}>Buka Kamera Ponsel Langsung</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              activeOpacity={0.7}
-              style={styles.retryTextBtn}
-              onPress={() => initWebCamera()}
-            >
-              <Feather name="refresh-cw" size={13} color={colors.primary} style={{ marginRight: 6 }} />
-              <Text style={styles.retryTextBtnText}>Coba Nyalakan Kamera Browser</Text>
-            </TouchableOpacity>
-
-            <View style={styles.browserHintBox}>
-              <Text style={styles.browserHintText}>
-                Tips: Jika ingin kamera peramban menyala langsung di halaman ini, klik ikon setelan/gembok di sebelah kiri alamat web (URL) atas, ubah Kamera ke "Izinkan", lalu refresh halaman.
-              </Text>
-            </View>
+          <View style={styles.messageBox}>
+            <Text style={styles.messageTitle}>Kamera belum bisa dibuka di halaman ini</Text>
+            <Text style={styles.messageText}>{webError}</Text>
+            <Text style={styles.messageText}>Anda tetap bisa berfoto lewat kamera ponsel.</Text>
+            <Button title="Buka kamera ponsel" style={styles.messageBtn} onPress={() => fileInputRef.current?.click()} />
+            <Button title="Coba lagi" variant="outline" style={styles.messageBtn} onPress={() => initWebCamera()} />
           </View>
         ) : (
           <View style={styles.videoWrapper}>
@@ -456,34 +335,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
                 transform: facing === 'front' ? 'scaleX(-1)' : 'none',
               },
             })}
-            <View style={styles.targetGuideOverlay}>
-              <View style={styles.targetCircle} />
-              <Text style={styles.targetGuideText}>
-                {facing === 'front' ? 'Posisikan wajah Anda di dalam panduan' : 'Arahkan kamera ke objek / lokasi kerja'}
-              </Text>
-            </View>
-
-            {/* Quick Switch Camera Facing (Depan / Belakang) */}
-            <TouchableOpacity
-              activeOpacity={0.8}
-              style={styles.flipFloatingBtn}
-              onPress={toggleCameraFacing}
-            >
-              <Feather name="refresh-cw" size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
-              <Text style={styles.flipFloatingBtnText}>
-                {facing === 'front' ? 'Kamera Belakang' : 'Kamera Depan'}
-              </Text>
-            </TouchableOpacity>
-
-            {/* Quick Switch to Phone Native Camera if Web Stream is Slow */}
-            <TouchableOpacity
-              activeOpacity={0.8}
-              style={styles.switchCamFloatingBtn}
-              onPress={() => fileInputRef.current?.click()}
-            >
-              <Feather name="camera" size={14} color={colors.ink} style={{ marginRight: 6 }} />
-              <Text style={styles.switchCamFloatingText}>Ganti ke Kamera HP</Text>
-            </TouchableOpacity>
+            {renderGuide()}
           </View>
         )}
       </View>
@@ -495,124 +347,76 @@ export const CameraModal: React.FC<CameraModalProps> = ({
   return (
     <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={handleCloseModal}>
       <SafeAreaView style={styles.container}>
-        {/* Minimalist Top Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={handleCloseModal} style={styles.closeBtn} accessibilityLabel="Tutup Kamera">
-            <Feather name="x" size={20} color={colors.ink} />
+          <TouchableOpacity onPress={handleCloseModal} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel="Tutup kamera">
+            <Feather name="x" size={24} color={colors.ink} />
           </TouchableOpacity>
-          <View style={{ alignItems: 'center' }}>
-            <Text style={styles.headerTitle}>Verifikasi Swafoto</Text>
-            <Text style={styles.headerSub}>{attendanceTypeLabel}</Text>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.headerTitle} accessibilityRole="header">{capturedPhoto ? 'Periksa foto' : 'Ambil foto'}</Text>
+            <Text style={styles.headerSub} numberOfLines={1}>{attendanceTypeLabel}</Text>
           </View>
-          <TouchableOpacity
-            onPress={toggleCameraFacing}
-            style={styles.switchCamHeaderBtn}
-            accessibilityLabel="Ganti Kamera Depan / Belakang"
-            activeOpacity={0.7}
-          >
-            <Feather name="refresh-cw" size={17} color={colors.primary} />
-          </TouchableOpacity>
         </View>
 
-        {/* Captured Photo Validation vs Live Camera Stream */}
         {capturedPhoto ? (
           <View style={styles.previewContainer}>
-            <View style={styles.validationBanner}>
-              <Feather name="shield" size={18} color={colors.successInk} style={{ marginRight: 8 }} />
-              <Text style={styles.validationText}>
-                {metadata
-                  ? 'Foto dan stempel metadata resmi (WIB, GPS, & Identitas) siap dikirim.'
-                  : 'Foto berhasil diambil. Periksa kejelasan sebelum konfirmasi.'}
-              </Text>
-            </View>
-
             <View style={styles.photoFrame}>
               <Image source={{ uri: capturedPhoto }} style={styles.previewImage} />
             </View>
-
+            <Text style={styles.previewText}>Pastikan foto terlihat jelas sebelum dipakai.</Text>
             <View style={styles.actionRow}>
-              <Button
-                title="Ambil Ulang"
-                variant="outline"
-                icon="refresh-cw"
-                onPress={handleRetake}
-                style={{ flex: 1, marginRight: 6 }}
-              />
-              <Button
-                title="Konfirmasi"
-                variant="primary"
-                icon="check"
-                onPress={handleConfirm}
-                style={{ flex: 1, marginLeft: 6 }}
-              />
+              <Button title="Ambil ulang" variant="outline" fullWidth={false} style={{ flex: 1 }} onPress={handleRetake} />
+              <Button title="Pakai foto ini" fullWidth={false} style={{ flex: 1 }} onPress={handleConfirm} />
             </View>
           </View>
         ) : (
-          <View style={styles.cameraViewArea}>
+          <View style={{ flex: 1 }}>
             {Platform.OS === 'web' ? (
               renderWebVideo()
             ) : !permission?.granted ? (
-              <View style={styles.permissionBox}>
-                <Feather name="camera-off" size={36} color={colors.faint} />
-                <Text style={styles.permText}>Izin Kamera Diperlukan</Text>
-                <Text style={styles.permSubText}>
-                  Aplikasi membutuhkan akses kamera untuk mengambil foto bukti presensi langsung.
-                </Text>
-                <Button
-                  title="Izinkan Akses Kamera"
-                  onPress={requestPermission}
-                  style={{ marginTop: 14 }}
-                />
+              <View style={styles.messageBox}>
+                <Text style={styles.messageTitle}>Izin kamera diperlukan</Text>
+                <Text style={styles.messageText}>Kamera dipakai untuk mengambil foto langsung dari aplikasi ini.</Text>
+                <Button title="Izinkan kamera" onPress={requestPermission} style={styles.messageBtn} />
               </View>
             ) : (
-              <View style={{ flex: 1 }}>
-                <CameraView mode="picture" style={styles.nativeCamera} facing={facing} ref={cameraRef}>
-                  <View style={styles.targetGuideOverlay}>
-                    <View style={styles.targetCircle} />
-                    <Text style={styles.targetGuideText}>
-                      {facing === 'front' ? 'Posisikan wajah Anda di dalam panduan' : 'Arahkan kamera ke objek / lokasi kerja'}
-                    </Text>
-                  </View>
-                  {/* Floating Flip Button on Native */}
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    style={styles.flipFloatingBtn}
-                    onPress={toggleCameraFacing}
-                  >
-                    <Feather name="refresh-cw" size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
-                    <Text style={styles.flipFloatingBtnText}>
-                      {facing === 'front' ? 'Kamera Belakang' : 'Kamera Depan'}
-                    </Text>
-                  </TouchableOpacity>
-                </CameraView>
-              </View>
+              <CameraView mode="picture" style={{ flex: 1 }} facing={facing} ref={cameraRef}>
+                {renderGuide()}
+              </CameraView>
             )}
 
-            {/* Bottom Camera Snap Controls */}
-            <View style={styles.bottomControls}>
-              <View style={{ width: 48 }} />
+            <View style={styles.controls}>
+              <View style={styles.sideControl}>
+                {/* Cadangan bila kamera di halaman web lambat */}
+                {Platform.OS === 'web' && !webError && (
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    style={styles.sideBtn}
+                    onPress={() => fileInputRef.current?.click()}
+                    accessibilityRole="button"
+                  >
+                    <Feather name="smartphone" size={22} color={colors.ink} />
+                    <Text style={styles.sideText}>Kamera ponsel</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
 
               <TouchableOpacity
                 activeOpacity={0.8}
                 onPress={handleTakePicture}
                 disabled={capturing}
                 style={styles.snapBtn}
-                accessibilityLabel="Ambil Foto"
+                accessibilityRole="button"
+                accessibilityLabel="Ambil foto"
               >
-                <View style={styles.snapInnerCircle} />
+                <View style={styles.snapInner} />
               </TouchableOpacity>
 
-              <TouchableOpacity
-                activeOpacity={0.8}
-                onPress={toggleCameraFacing}
-                style={styles.switchCamBottomBtn}
-                accessibilityLabel="Putar Kamera"
-              >
-                <Feather name="refresh-cw" size={20} color={colors.primary} />
-                <Text style={styles.switchCamBottomText}>
-                  {facing === 'front' ? 'Belakang' : 'Depan'}
-                </Text>
-              </TouchableOpacity>
+              <View style={styles.sideControl}>
+                <TouchableOpacity activeOpacity={0.8} onPress={toggleCameraFacing} style={styles.sideBtn} accessibilityRole="button">
+                  <Feather name="refresh-cw" size={22} color={colors.ink} />
+                  <Text style={styles.sideText}>{facing === 'front' ? 'Kamera belakang' : 'Kamera depan'}</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
         )}
@@ -622,316 +426,67 @@ export const CameraModal: React.FC<CameraModalProps> = ({
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingVertical: 12,
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  closeBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.md,
-    backgroundColor: colors.surfaceSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-  },
-  headerTitle: {
-    fontSize: fontSize.md,
-    fontWeight: '700',
-    color: colors.ink,
-    letterSpacing: -0.2,
-  },
-  headerSub: {
-    fontSize: fontSize.xs,
-    color: colors.muted,
-    fontWeight: '500',
-    marginTop: 1,
-  },
-  previewContainer: {
-    flex: 1,
-    padding: spacing.lg,
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-  },
-  validationBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.successSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    width: '100%',
-  },
-  validationText: {
-    fontSize: fontSize.sm,
-    color: colors.successInk,
-    fontWeight: '600',
-    flex: 1,
-  },
-  photoFrame: {
-    width: '100%',
-    maxWidth: 320,
-    aspectRatio: 3 / 4,
-    borderRadius: radius.lg,
-    overflow: 'hidden',
-    backgroundColor: '#0F172A',
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.12,
-    shadowRadius: 10,
-    elevation: 3,
-  },
-  previewImage: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'contain',
-  },
-  actionRow: {
-    flexDirection: 'row',
-    width: '100%',
-    gap: 10,
-  },
-  cameraViewArea: {
-    flex: 1,
-    backgroundColor: colors.surface,
-  },
-  webCameraContainer: {
-    flex: 1,
-    backgroundColor: colors.surface,
-  },
-  videoWrapper: {
-    flex: 1,
-    position: 'relative',
-    overflow: 'hidden',
-    backgroundColor: colors.surfaceSoft,
-  },
-  webErrorBox: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.xl,
-    backgroundColor: colors.surface,
-  },
-  webErrorIconWrap: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 8,
-  },
-  webErrorTitle: {
-    fontSize: fontSize.lg,
-    fontWeight: '700',
-    color: colors.ink,
-    marginTop: 8,
-    textAlign: 'center',
-  },
-  webErrorText: {
-    fontSize: fontSize.sm,
-    color: colors.muted,
-    textAlign: 'center',
-    marginTop: 6,
-    maxWidth: 320,
-    lineHeight: 20,
-  },
-  fallbackPrimaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primary,
-    paddingVertical: 14,
-    paddingHorizontal: 20,
-    borderRadius: radius.md,
-    marginTop: 18,
-    width: '100%',
-    maxWidth: 300,
-  },
-  fallbackPrimaryBtnText: {
-    color: '#FFFFFF',
-    fontSize: fontSize.sm,
-    fontWeight: '700',
-  },
-  retryTextBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    marginTop: 6,
-  },
-  retryTextBtnText: {
-    color: colors.primary,
-    fontSize: fontSize.xs,
-    fontWeight: '600',
-  },
-  browserHintBox: {
-    marginTop: 16,
-    padding: 12,
-    backgroundColor: '#F8FAFC',
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    maxWidth: 320,
-  },
-  browserHintText: {
-    color: colors.muted,
-    fontSize: fontSize.xs,
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-  switchCamFloatingBtn: {
-    position: 'absolute',
-    bottom: 16,
-    alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  switchCamFloatingText: {
-    color: colors.ink,
-    fontSize: fontSize.xs,
-    fontWeight: '600',
-  },
-  nativeCamera: {
-    flex: 1,
-  },
-  targetGuideOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'transparent',
-  },
-  targetCircle: {
-    width: 220,
-    height: 300,
-    borderRadius: radius.xl,
-    borderWidth: 2,
-    borderColor: colors.primary,
-    borderStyle: 'dashed',
-    backgroundColor: 'transparent',
-  },
-  targetGuideText: {
-    color: colors.ink,
-    fontSize: fontSize.sm,
-    fontWeight: '600',
-    marginTop: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 14,
+  container: { flex: 1, backgroundColor: colors.surface },
+  header: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.xs, paddingVertical: spacing.xs },
+  closeBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  headerTitle: { fontSize: fontSize.lg, fontWeight: '600', color: colors.ink },
+  headerSub: { fontSize: fontSize.sm, color: colors.muted },
+
+  videoWrapper: { flex: 1, overflow: 'hidden', backgroundColor: colors.ink },
+  guideOverlay: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', padding: spacing.md },
+  guideFrame: { width: 220, height: 290, borderRadius: 110, borderWidth: 2, borderColor: '#FFFFFF' },
+  guideText: {
+    marginTop: spacing.md,
+    paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: radius.sm,
-  },
-  switchCamHeaderBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: colors.primarySoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-  },
-  flipFloatingBtn: {
-    position: 'absolute',
-    top: 14,
-    right: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(15, 23, 42, 0.75)',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.25)',
-    zIndex: 20,
-  },
-  flipFloatingBtnText: {
+    overflow: 'hidden',
+    textAlign: 'center',
+    fontSize: fontSize.sm,
+    fontWeight: '500',
     color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '700',
+    // Harus terbaca di atas gambar kamera apa pun
+    backgroundColor: 'rgba(15, 23, 42, 0.7)',
   },
-  bottomControls: {
+
+  messageBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.xl, gap: spacing.sm },
+  messageTitle: { fontSize: fontSize.lg, fontWeight: '600', color: colors.ink, textAlign: 'center' },
+  messageText: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted, textAlign: 'center', maxWidth: 360 },
+  messageBtn: { maxWidth: 360 },
+
+  controls: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingVertical: 14,
-    paddingHorizontal: spacing.xl,
-    backgroundColor: colors.surface,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  switchCamBottomBtn: {
-    alignItems: 'center',
     justifyContent: 'center',
-    width: 64,
-    paddingVertical: 6,
-    borderRadius: radius.md,
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.sm,
   },
-  switchCamBottomText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: colors.primary,
-    marginTop: 3,
-  },
+  sideControl: { width: 104 },
+  sideBtn: { minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  sideText: { fontSize: fontSize.xs, fontWeight: '500', color: colors.ink, textAlign: 'center' },
   snapBtn: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+    width: 76,
+    height: 76,
+    borderRadius: 38,
     borderWidth: 3,
     borderColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.surface,
   },
-  snapInnerCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: colors.primary,
-  },
-  permissionBox: {
+  snapInner: { width: 60, height: 60, borderRadius: 30, backgroundColor: colors.primary },
+
+  previewContainer: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.xl,
-    backgroundColor: colors.surface,
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    gap: spacing.md,
   },
-  permText: {
-    fontSize: fontSize.lg,
-    fontWeight: '700',
-    color: colors.ink,
-    marginTop: 14,
-  },
-  permSubText: {
-    fontSize: fontSize.sm,
-    color: colors.muted,
-    textAlign: 'center',
-    marginTop: 6,
-  },
+  photoFrame: { flex: 1, minHeight: 0, borderRadius: radius.md, overflow: 'hidden' },
+  previewImage: { width: '100%', height: '100%', resizeMode: 'contain' },
+  previewText: { fontSize: fontSize.sm, color: colors.muted, textAlign: 'center' },
+  actionRow: { flexDirection: 'row', gap: spacing.sm },
 });
