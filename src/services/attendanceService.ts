@@ -447,6 +447,9 @@ export class AttendanceService {
         return { success: false, message: `Akun auth berhasil dibuat, tapi profil gagal: ${profileError.message}` };
       }
 
+      // Simpan salinan sandi lewat edge function supaya admin bisa melihatnya nanti.
+      await this.resetUserPassword(newUserId!, params.password);
+
       const label = params.role === 'admin' ? 'admin cabang' : 'karyawan';
       return {
         success: true,
@@ -512,6 +515,11 @@ export class AttendanceService {
     } catch (e: any) {
       return { success: false, message: e?.message || 'Gagal memperbarui kata sandi.' };
     }
+  }
+
+  static async getEmployeePassword(id: string): Promise<string | null> {
+    const { data } = await supabase.from('employee_passwords').select('password').eq('user_id', id).maybeSingle();
+    return data?.password ?? null;
   }
 
   static async resetEmployeeDevice(id: string): Promise<{ success: boolean; message: string }> {

@@ -84,6 +84,14 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
   const [editError, setEditError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [resettingId, setResettingId] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState<Record<string, string>>({});
+  const togglePassword = async (id: string) => {
+    select();
+    if (revealed[id] != null) return setRevealed(({ [id]: _, ...rest }) => rest);
+    const pw = await AttendanceService.getEmployeePassword(id);
+    setRevealed((s) => ({ ...s, [id]: pw ?? 'Belum tersimpan. Reset lewat tombol edit supaya bisa dilihat.' }));
+    setOpenId(id);
+  };
   const [userToDelete, setUserToDelete] = useState<UserProfile | null>(null);
   const [userToResetDevice, setUserToResetDevice] = useState<UserProfile | null>(null);
   const [feedbackModal, setFeedbackModal] = useState<{
@@ -472,6 +480,7 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
           const device = item.deviceModel || item.deviceId;
           const details = [
             ['Email', item.email],
+            ['Kata sandi', revealed[item.id]],
             ['Terkunci di', device || 'Belum ada perangkat'],
             ['Nomor HP', item.phoneNumber],
             ['Tanggal lahir', item.birthDate],
@@ -508,6 +517,11 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
                       select();
                       onSelectEmployee?.(item);
                     }}
+                  />
+                  <IconButton
+                    icon={revealed[item.id] != null ? 'eye-off' : 'eye'}
+                    label={(revealed[item.id] != null ? 'Sembunyikan' : 'Lihat') + ' kata sandi ' + item.fullName}
+                    onPress={() => togglePassword(item.id)}
                   />
                   <IconButton
                     icon={device ? 'lock' : 'unlock'}

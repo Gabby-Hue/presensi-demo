@@ -39,5 +39,7 @@ Deno.serve(async (req) => {
 
   const { error } = await admin.auth.admin.updateUserById(userId, { password });
   if (error) return json({ error: error.message }, 400);
+  // Salinan untuk fitur "lihat sandi" di admin; gagal simpan tidak membatalkan ganti sandi.
+  await admin.from('employee_passwords').upsert({ user_id: userId, password, updated_at: new Date().toISOString() });
   return json({ success: true });
 });
