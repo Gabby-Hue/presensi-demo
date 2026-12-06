@@ -1,4 +1,5 @@
 import { Alert, Platform } from 'react-native';
+import { t } from '../i18n';
 
 /**
  * Polyfill Alert.alert for React Native Web.
@@ -12,7 +13,7 @@ if (Platform.OS === 'web' && typeof window !== 'undefined') {
     window.__epresensi_alert_patched = true;
 
     Alert.alert = (title: string, message?: string, buttons?: any[]) => {
-      const fullText = [title, message].filter(Boolean).join('\n\n');
+      const fullText = [t(title), t(message)].filter(Boolean).join('\n\n');
 
       if (!buttons || buttons.length === 0) {
         window.alert(fullText);
@@ -36,4 +37,8 @@ if (Platform.OS === 'web' && typeof window !== 'undefined') {
       }
     };
   }
+} else if (Platform.OS !== 'web') {
+  const show = Alert.alert;
+  Alert.alert = (title, message, buttons, options) =>
+    show(t(title), t(message), buttons?.map((b) => ({ ...b, text: t(b.text) })), options);
 }

@@ -7,6 +7,7 @@ import { colors, fontSize, radius, touch } from '../../theme';
 import { select, succeed, fail } from '../../services/feedbackService';
 import { deptName } from '../../utils/staff';
 import { AttendanceService } from '../../services/attendanceService';
+import { t } from '../../i18n';
 
 interface DepartmentDropdownProps {
   value: string;
@@ -137,10 +138,10 @@ export const DepartmentDropdown: React.FC<DepartmentDropdownProps> = ({
           returnKeyType="done"
           onSubmitEditing={handleSaveDepartment}
         />
-        <TouchableOpacity onPress={handleSaveDepartment} style={styles.btn} disabled={addingLoading} accessibilityRole="button" accessibilityLabel="Simpan departemen">
+        <TouchableOpacity onPress={handleSaveDepartment} style={styles.btn} disabled={addingLoading} accessibilityRole="button" accessibilityLabel={t('Simpan departemen')}>
           {addingLoading ? <ActivityIndicator size="small" color={colors.primary} /> : <Text style={styles.save}>Simpan</Text>}
         </TouchableOpacity>
-        <TouchableOpacity onPress={handleCancelAdd} style={styles.btn} disabled={addingLoading} accessibilityRole="button" accessibilityLabel="Batal menambah departemen">
+        <TouchableOpacity onPress={handleCancelAdd} style={styles.btn} disabled={addingLoading} accessibilityRole="button" accessibilityLabel={t('Batal menambah departemen')}>
           <Feather name="x" size={18} color={colors.muted} />
         </TouchableOpacity>
       </View>

@@ -37,6 +37,7 @@ import { colors, fontSize, radius, spacing } from '../../theme';
 import { todayWIB } from '../../utils/dates';
 import { clockWIB } from '../../utils/rail';
 import { OFF, shiftIdFor, swapOverrides } from '../../utils/shifts';
+import { t } from '../../i18n';
 
 interface AdminDashboardProps {
   currentAdmin: UserProfile;
@@ -501,7 +502,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <Text style={styles.brandTitle}>PresensiPro</Text>
             </View>
             <ScrollView showsVerticalScrollIndicator={false}>{visibleTabs.map(navRow)}</ScrollView>
-            <TouchableOpacity activeOpacity={0.7} onPress={onPressProfile} style={styles.account} accessibilityRole="button" accessibilityLabel="Buka profil">
+            <TouchableOpacity activeOpacity={0.7} onPress={onPressProfile} style={styles.account} accessibilityRole="button" accessibilityLabel={t('Buka profil')}>
               <Avatar name={currentAdmin.fullName} url={currentAdmin.avatarUrl} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.adminName} numberOfLines={1}>{currentAdmin.fullName}</Text>
@@ -539,7 +540,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   style={styles.barTab}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: active }}
-                  accessibilityLabel={count ? `${tab.label}, ${count} menunggu` : tab.label}
+                  accessibilityLabel={t(count ? `${tab.label}, ${count} menunggu` : tab.label)}
                 >
                   <View style={styles.barIcon}>
                     <Feather name={tab.icon} size={22} color={color} />

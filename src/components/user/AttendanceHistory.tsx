@@ -12,6 +12,7 @@ import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { Modal } from '../ui/Modal';
 import { colors, fontSize, radius, spacing } from '../../theme';
+import { t } from '../../i18n';
 
 interface AttendanceHistoryProps {
   history: AttendanceRecord[];
@@ -98,7 +99,7 @@ export const AttendanceHistory: React.FC<AttendanceHistoryProps> = ({ history })
               </TouchableOpacity>
             ) : null}
             {selectedItem.photoUrl && (
-              <Image source={{ uri: selectedItem.photoUrl }} style={styles.fullPhoto} accessibilityLabel="Foto presensi" />
+              <Image source={{ uri: selectedItem.photoUrl }} style={styles.fullPhoto} accessibilityLabel={t('Foto presensi')} />
             )}
           </View>
         )}

@@ -24,6 +24,7 @@ import { DEFAULT_LEAVE_QUOTA } from '../../utils/payroll';
 import { DAY_LABELS, OFF, weekPattern } from '../../utils/shifts';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { WorkShift } from '../../types/attendance';
+import { t } from '../../i18n';
 
 // Lama kerja khusus (menit). Kosong = ikut jam pulang shift / jam kantor.
 const WORK_OPTIONS = [
@@ -442,7 +443,7 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
               accessibilityLabel="Cari karyawan"
             />
             {query ? (
-              <TouchableOpacity onPress={() => setQuery('')} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Hapus pencarian">
+              <TouchableOpacity onPress={() => setQuery('')} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={t('Hapus pencarian')}>
                 <Feather name="x" size={18} color={colors.muted} />
               </TouchableOpacity>
             ) : null}
@@ -488,7 +489,7 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
                   }}
                   accessibilityRole="button"
                   accessibilityState={{ expanded: isOpen }}
-                  accessibilityLabel={'Lihat rincian ' + item.fullName}
+                  accessibilityLabel={t('Lihat rincian ' + item.fullName)}
                 >
                   <View style={styles.nameRow}>
                     <Text style={styles.userName}>{item.fullName}</Text>

@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import { Alert, Platform } from 'react-native';
 import { AttendanceRecord, UserProfile } from '../types/attendance';
 import { resolveMediaUrl } from '../lib/api';
+import { t } from '../i18n';
 import { OfficeSettings, WorkShift } from '../types/attendance';
 import { PayrollRow, isRegularOff, lateMinutes, scheduleFor } from '../utils/payroll';
 
@@ -158,11 +159,11 @@ export function buildRekap(
       departemen: u.department || 'General',
       pt: u.companyName || '-',
       tanggalISO: date,
-      tanggal: tgl(date),
+      tanggal: t(tgl(date)),
       masuk: masuk ? jam(masuk.clockInTime) : '-',
       pulang: pulang ? jam(pulang.clockInTime) : '-',
-      status,
-      persetujuan: appr,
+      status: t(status),
+      persetujuan: t(appr),
       kantor,
       jarak: jarak != null ? `${jarak} m` : '-',
       koordinat,
@@ -171,7 +172,7 @@ export function buildRekap(
       fotoPulang,
       dokumenIzin,
       shift: sched ? sched.name : '-',
-      terlambat,
+      terlambat: t(terlambat),
     });
   }
   rows.sort((a, b) => a.tanggalISO.localeCompare(b.tanggalISO) || a.nama.localeCompare(b.nama));
@@ -187,7 +188,7 @@ const COL_W = [5, 24, 16, 18, 14, 11, 11, 10, 12, 18, 9, 22, 26, 32, 32, 32, 16,
 
 /** Export XLSX berwarna: header gelap, Jam Masuk biru, Jam Pulang kuning. */
 export function exportRekapXLSX(rows: RekapRow[], fileName: string) {
-  const aoa: any[][] = [HEADERS];
+  const aoa: any[][] = [HEADERS.map((h) => t(h))];
   rows.forEach((r, i) => {
     aoa.push([
       i + 1, r.nama, r.departemen, r.pt, r.tanggal,
@@ -214,14 +215,14 @@ export function exportRekapXLSX(rows: RekapRow[], fileName: string) {
       if (c === 6) base.fill = YELLOW_FILL;
       // Hyperlink untuk kolom Foto Masuk (13), Foto Pulang (14), Dokumen Surat (15)
       if ((c === 13 || c === 14 || c === 15) && typeof cell.v === 'string' && cell.v.startsWith('http')) {
-        cell.l = { Target: cell.v, Tooltip: 'Klik untuk membuka foto bukti presensi' };
+        cell.l = { Target: cell.v, Tooltip: t('Klik untuk membuka foto bukti presensi') };
         base.font = { color: { rgb: 'FF0284C7' }, underline: true };
       }
       cell.s = { ...(cell.s || {}), ...base };
     }
   }
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Rekap');
+  XLSX.utils.book_append_sheet(wb, ws, t('Rekap'));
   if (Platform.OS === 'web' && typeof document !== 'undefined') {
     XLSX.writeFile(wb, fileName);
   } else {
@@ -236,7 +237,7 @@ export function exportRekapCSV(rows: RekapRow[], fileName: string) {
     return;
   }
   const cell = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const csv = '\ufeff' + [HEADERS.map(cell).join(','),
+  const csv = '\ufeff' + [HEADERS.map((h) => cell(t(h))).join(','),
     ...rows.map((r, i) => [i + 1, r.nama, r.departemen, r.pt, r.tanggal, r.masuk, r.pulang,
       r.status, r.persetujuan, r.kantor, r.jarak, r.koordinat, r.alasan,
       r.fotoMasuk, r.fotoPulang, r.dokumenIzin, r.shift, r.terlambat].map(cell).join(',')),
@@ -261,7 +262,7 @@ export function exportPayrollXLSX(rows: PayrollRow[], fileName: string) {
     Alert.alert('Unduh Berkas', 'Fitur unduh rekap payroll dirancang untuk dibuka melalui Web Browser Admin.');
     return;
   }
-  const aoa: any[][] = [PAYROLL_HEADERS];
+  const aoa: any[][] = [PAYROLL_HEADERS.map((h) => t(h))];
   rows.forEach((r, i) => {
     aoa.push([
       i + 1, r.nama, r.departemen, r.hariKerja, r.hadir, r.terlambat, r.menitTerlambat,
@@ -281,7 +282,7 @@ export function exportPayrollXLSX(rows: PayrollRow[], fileName: string) {
     }
   }
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Payroll');
+  XLSX.utils.book_append_sheet(wb, ws, t('Payroll'));
   XLSX.writeFile(wb, fileName);
 }
 
@@ -301,7 +302,7 @@ export interface ActivityExportRow {
 /** Export XLSX untuk Rekap Log Kegiatan Karyawan */
 export function exportActivitiesXLSX(rows: ActivityExportRow[], fileName: string) {
   const headers = ['No', 'Nama Karyawan', 'Tanggal', 'Jam Mulai', 'Jam Selesai', 'Durasi (Jam)', 'Deskripsi Kegiatan', 'Foto Dokumentasi', 'Titik Lokasi'];
-  const aoa: any[][] = [headers];
+  const aoa: any[][] = [headers.map((h) => t(h))];
   rows.forEach((r, i) => {
     const locText = r.latitude && r.longitude ? `${r.latitude.toFixed(6)}, ${r.longitude.toFixed(6)}` : (r.locationAddress || '-');
     aoa.push([
@@ -332,14 +333,14 @@ export function exportActivitiesXLSX(rows: ActivityExportRow[], fileName: string
       if (!cell) continue;
       const base: any = { border: BORDER, alignment: { vertical: 'center', horizontal: c === 6 ? 'left' : 'center' } };
       if (c === 7 && typeof cell.v === 'string' && cell.v.startsWith('http')) {
-        cell.l = { Target: cell.v, Tooltip: 'Klik untuk membuka foto kegiatan' };
+        cell.l = { Target: cell.v, Tooltip: t('Klik untuk membuka foto kegiatan') };
         base.font = { color: { rgb: 'FF0284C7' }, underline: true };
       }
       cell.s = { ...(cell.s || {}), ...base };
     }
   }
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Log Kegiatan');
+  XLSX.utils.book_append_sheet(wb, ws, t('Log Kegiatan'));
   if (Platform.OS === 'web' && typeof document !== 'undefined') {
     XLSX.writeFile(wb, fileName);
   } else {

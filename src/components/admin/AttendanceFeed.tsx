@@ -11,6 +11,7 @@ import { Avatar } from '../ui/Avatar';
 import { DepartmentFilter } from '../ui/DepartmentFilter';
 import { deptName } from '../../utils/staff';
 import { clockWIB, railPos } from '../../utils/rail';
+import { t } from '../../i18n';
 
 interface AttendanceFeedProps {
   attendances: AttendanceRecord[];
@@ -141,7 +142,7 @@ export const AttendanceFeed: React.FC<AttendanceFeedProps> = ({
             onChangeText={setSearch}
           />
           {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch('')} hitSlop={12} accessibilityRole="button" accessibilityLabel="Hapus pencarian">
+            <TouchableOpacity onPress={() => setSearch('')} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('Hapus pencarian')}>
               <Feather name="x" size={18} color={colors.muted} />
             </TouchableOpacity>
           )}
@@ -191,7 +192,7 @@ export const AttendanceFeed: React.FC<AttendanceFeedProps> = ({
                   onPress={() => row.employee && onSelectEmployee(row.employee)}
                   style={[styles.who, !wide && styles.whoNarrow]}
                   accessibilityRole="button"
-                  accessibilityLabel={`Rekap ${row.name}`}
+                  accessibilityLabel={t(`Rekap ${row.name}`)}
                 >
                   <Avatar name={row.name} url={photo} />
                   <View style={{ flex: 1, minWidth: 0 }}>
@@ -211,7 +212,7 @@ export const AttendanceFeed: React.FC<AttendanceFeedProps> = ({
                       hitSlop={6}
                       style={styles.record}
                       accessibilityRole="button"
-                      accessibilityLabel={`Lihat bukti ${row.name}`}
+                      accessibilityLabel={t(`Lihat bukti ${row.name}`)}
                     >
                       {isRequest(r) ? (
                         <RequestStatus record={r} />

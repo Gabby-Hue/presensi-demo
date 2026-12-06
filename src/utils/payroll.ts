@@ -303,6 +303,20 @@ export function terbilang(total: number): string {
   return (total < 0 ? 'Minus ' + text : text[0].toUpperCase() + text.slice(1));
 }
 
+const ONES = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+/** 5072000 -> 'Five million seventy-two thousand' */
+export function inWords(total: number): string {
+  const say = (n: number): string => {
+    if (n < 20) return ONES[n];
+    if (n < 100) return TENS[Math.floor(n / 10)] + (n % 10 ? '-' + ONES[n % 10] : '');
+    const [size, word] = n < 1e3 ? [100, 'hundred'] : n < 1e6 ? [1e3, 'thousand'] : n < 1e9 ? [1e6, 'million'] : n < 1e12 ? [1e9, 'billion'] : [1e12, 'trillion'];
+    return (say(Math.floor(n / size)) + ' ' + word + ' ' + say(n % size)).trim();
+  };
+  const text = say(Math.abs(Math.round(total))) || 'zero';
+  return total < 0 ? 'Minus ' + text : text[0].toUpperCase() + text.slice(1);
+}
+
 export interface PayCut {
   label: string;
   amount: number;

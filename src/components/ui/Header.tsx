@@ -5,6 +5,7 @@ import { Text } from './Text';
 import { UserProfile } from '../../types/attendance';
 import { colors, fontSize, spacing } from '../../theme';
 import { Avatar } from './Avatar';
+import { t } from '../../i18n';
 
 interface HeaderProps {
   user: UserProfile;
@@ -21,7 +22,7 @@ export const Header: React.FC<HeaderProps> = ({ user, onPressProfile }) => (
       disabled={!onPressProfile}
       style={styles.userBtn}
       accessibilityRole="button"
-      accessibilityLabel="Buka profil"
+      accessibilityLabel={t('Buka profil')}
     >
       <Avatar name={user.fullName} url={user.avatarUrl} size={36} />
     </TouchableOpacity>

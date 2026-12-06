@@ -26,6 +26,7 @@ import { DepartmentFilter } from '../ui/DepartmentFilter';
 import { Modal } from '../ui/Modal';
 import { PercentInput } from '../ui/PercentInput';
 import { PayBreakdown, TakeHome } from '../ui/PayBreakdown';
+import { t } from '../../i18n';
 
 interface Props {
   currentAdmin: UserProfile;
@@ -80,7 +81,7 @@ const SlipRow: React.FC<{ label: string; hint?: string; value: number; input?: R
     </View>
     {input}
     {onRemove && (
-      <TouchableOpacity style={styles.remove} onPress={() => { select(); onRemove(); }} accessibilityRole="button" accessibilityLabel={'Hapus ' + label}>
+      <TouchableOpacity style={styles.remove} onPress={() => { select(); onRemove(); }} accessibilityRole="button" accessibilityLabel={t('Hapus ' + label)}>
         <Feather name="x" size={18} color={colors.muted} />
       </TouchableOpacity>
     )}
@@ -99,7 +100,7 @@ const NamedRows: React.FC<{ kind: 'pendapatan' | 'potongan'; list: PayCut[]; onC
           <View key={i} style={styles.slipRow}>
             <TextInput style={[styles.input, styles.grow, { paddingHorizontal: 10 }]} value={c.label} maxLength={40} onChangeText={(label) => set(i, { label })}
               placeholder="Nama" placeholderTextColor={colors.muted} accessibilityLabel={'Nama ' + kind + ' ' + (i + 1)} />
-            <TouchableOpacity style={styles.remove} onPress={() => { select(); onChange(list.filter((_, j) => j !== i)); }} accessibilityRole="button" accessibilityLabel={'Hapus ' + name}>
+            <TouchableOpacity style={styles.remove} onPress={() => { select(); onChange(list.filter((_, j) => j !== i)); }} accessibilityRole="button" accessibilityLabel={t('Hapus ' + name)}>
               <Feather name="x" size={18} color={colors.muted} />
             </TouchableOpacity>
             <MoneyField label={'Jumlah ' + name} value={c.amount} onChange={(amount) => set(i, { amount })} style={styles.money} />
@@ -269,11 +270,11 @@ export const AdminPayroll: React.FC<Props> = ({ currentAdmin, users, offices }) 
       <Card>
         <View style={styles.top}>
         <View style={styles.monthNav}>
-          <TouchableOpacity onPress={() => moveMonth(-1)} disabled={bulk} style={[styles.navBtn, bulk && { opacity: 0.35 }]} accessibilityLabel="Bulan sebelumnya">
+          <TouchableOpacity onPress={() => moveMonth(-1)} disabled={bulk} style={[styles.navBtn, bulk && { opacity: 0.35 }]} accessibilityLabel={t('Bulan sebelumnya')}>
             <Feather name="chevron-left" size={20} color={colors.ink} />
           </TouchableOpacity>
           <Text style={styles.month}>{monthLabel(month)}</Text>
-          <TouchableOpacity onPress={() => moveMonth(1)} disabled={bulk || month >= thisMonth} style={[styles.navBtn, (bulk || month >= thisMonth) && { opacity: 0.35 }]} accessibilityLabel="Bulan berikutnya">
+          <TouchableOpacity onPress={() => moveMonth(1)} disabled={bulk || month >= thisMonth} style={[styles.navBtn, (bulk || month >= thisMonth) && { opacity: 0.35 }]} accessibilityLabel={t('Bulan berikutnya')}>
             <Feather name="chevron-right" size={18} color={colors.ink} />
           </TouchableOpacity>
         </View>
@@ -309,7 +310,7 @@ export const AdminPayroll: React.FC<Props> = ({ currentAdmin, users, offices }) 
               </View>
             )}
             {shownDrafts.map(({ user, attendance, pay }) => (
-              <TouchableOpacity key={user.id} style={styles.row} onPress={() => openDraft(user)} accessibilityRole="button" accessibilityLabel={'Atur gaji ' + user.fullName}>
+              <TouchableOpacity key={user.id} style={styles.row} onPress={() => openDraft(user)} accessibilityRole="button" accessibilityLabel={t('Atur gaji ' + user.fullName)}>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.name} numberOfLines={1}>{user.fullName}</Text>
                   <Text style={styles.sub}>{deptName(user.department)}, {attendanceText(attendance)}</Text>
@@ -328,7 +329,7 @@ export const AdminPayroll: React.FC<Props> = ({ currentAdmin, users, offices }) 
 
             {shownSlips.length > 0 && <Text style={styles.section}>Sudah final, {shownSlips.length} karyawan</Text>}
             {shownSlips.map((s) => (
-              <TouchableOpacity key={s.id} style={styles.row} onPress={() => { select(); setError(null); setViewing(s); }} accessibilityRole="button" accessibilityLabel={'Lihat slip ' + s.userName}>
+              <TouchableOpacity key={s.id} style={styles.row} onPress={() => { select(); setError(null); setViewing(s); }} accessibilityRole="button" accessibilityLabel={t('Lihat slip ' + s.userName)}>
                 <Text style={[styles.name, { flex: 1 }]} numberOfLines={1}>{s.userName}</Text>
                 <Text style={styles.amount}>{rupiah(s.total)}</Text>
                 <Feather name="chevron-right" size={18} color={colors.faint} />

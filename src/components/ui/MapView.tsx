@@ -2,6 +2,7 @@
 // Anti-AI-slop: Precision geographic HUD, clean radar pulse (redup nyala), crisp hairline boundaries, super zoom enabled.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { t } from '../../i18n';
 import { Platform, StyleSheet, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { OfficeSettings } from '../../types/attendance';
@@ -122,7 +123,7 @@ export const MapView: React.FC<MapViewProps> = ({
   });
 
   const spotsJson = JSON.stringify(spots);
-  const pointsJson = JSON.stringify(points || null);
+  const pointsJson = JSON.stringify(points?.map((p) => ({ ...p, label: t(p.label), left: p.label === 'Pulang' })) || null);
   const activeIdJson = JSON.stringify(activeOfficeId ?? null);
 
   const htmlContent = `
@@ -355,7 +356,7 @@ export const MapView: React.FC<MapViewProps> = ({
             zIndexOffset: 1000
           }).addTo(map);
 
-          targetMarker.bindPopup("<b>" + "Titik kantor" + "</b>");
+          targetMarker.bindPopup("<b>" + "${t('Titik kantor')}" + "</b>");
 
           // Fitur Drag & Drop Realtime Titik Lokasi Kantor (Hanya saat mode edit aktif)
           if (isPicker) {
@@ -411,7 +412,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
               // Marker spot kantor lain (Titik Bulat Bersih)
               var sm = L.marker([lat, lng], { icon: spotIcon(sc) }).addTo(map);
-              sm.bindTooltip(s.name + (s.isStacked ? " (posisi berdekatan)" : ""), { permanent: false, direction: 'top' });
+              sm.bindTooltip(s.name + (s.isStacked ? " (${t('posisi berdekatan')})" : ""), { permanent: false, direction: 'top' });
               
               sm.on('click', function() {
                 map.flyTo([lat, lng], 19, { animate: true, duration: 0.8 });
@@ -423,7 +424,7 @@ export const MapView: React.FC<MapViewProps> = ({
           var userMarker = null;
           if (points) {
             points.forEach(function(p) {
-              L.circleMarker([p.lat, p.lng], { radius: 8, color: '#FFFFFF', weight: 3, fillColor: p.color, fillOpacity: 1 }).addTo(map).bindTooltip(p.label, { permanent: points.length < 3, direction: p.label === 'Pulang' ? 'left' : 'right', offset: [p.label === 'Pulang' ? -8 : 8, 0] });
+              L.circleMarker([p.lat, p.lng], { radius: 8, color: '#FFFFFF', weight: 3, fillColor: p.color, fillOpacity: 1 }).addTo(map).bindTooltip(p.label, { permanent: points.length < 3, direction: p.left ? 'left' : 'right', offset: [p.left ? -8 : 8, 0] });
             });
           } else if (!isPicker || (Math.abs(uLat - oLat) > 0.0001 || Math.abs(uLng - oLng) > 0.0001)) {
             var userIcon = L.divIcon({
@@ -438,7 +439,7 @@ export const MapView: React.FC<MapViewProps> = ({
               popupAnchor: [0, -19]
             });
             userMarker = L.marker([uLat, uLng], { icon: userIcon, zIndexOffset: 500 }).addTo(map);
-            userMarker.bindPopup("<b>Posisi Anda saat ini</b><br>" + uLat.toFixed(6) + ", " + uLng.toFixed(6));
+            userMarker.bindPopup("<b>${t('Posisi Anda saat ini')}</b><br>" + uLat.toFixed(6) + ", " + uLng.toFixed(6));
           }
 
           // Klik peta hanya boleh memindahkan titik saat mode edit (isPicker) aktif

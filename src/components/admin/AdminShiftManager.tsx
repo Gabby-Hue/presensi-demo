@@ -19,6 +19,7 @@ import { select, succeed, fail } from '../../services/feedbackService';
 import { DAY_LABELS, OFF, SHIFT_COLOR_KEYS, ShiftColor, ShiftSchedule, freeShiftColor, isOvernight, shiftColorMap, shiftIdFor, validateShiftTimes, weekPattern } from '../../utils/shifts';
 import { todayWIB } from '../../utils/dates';
 import { formatTimeInput, startTimeChange } from '../../utils/time';
+import { t } from '../../i18n';
 
 interface Props {
   currentAdmin: UserProfile;
@@ -268,18 +269,18 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
             </Text>
           </View>
           {active !== OFF && (
-            <TouchableOpacity style={styles.textBtn} onPress={() => paint(u, active)} accessibilityRole="button" accessibilityLabel={'Isi semua hari kerja ' + u.fullName}>
+            <TouchableOpacity style={styles.textBtn} onPress={() => paint(u, active)} accessibilityRole="button" accessibilityLabel={t('Isi semua hari kerja ' + u.fullName)}>
               <Text style={styles.linkText}>Isi semua hari kerja</Text>
             </TouchableOpacity>
           )}
           {staff.length > 1 && (
             <TouchableOpacity style={styles.textBtn} disabled={busy} onPress={() => { select(); setConfirm({ type: 'copy', from: u, staff: staff.filter((x) => x.id !== u.id) }); }}
-              accessibilityRole="button" accessibilityLabel={'Salin jadwal ' + u.fullName + ' ke semua karyawan departemen ini'}>
+              accessibilityRole="button" accessibilityLabel={t('Salin jadwal ' + u.fullName + ' ke semua karyawan departemen ini')}>
               <Text style={[styles.linkText, busy && { color: colors.faint }]}>Salin ke semua</Text>
             </TouchableOpacity>
           )}
           {hasAnyShift(u) && (
-            <TouchableOpacity style={styles.textBtn} onPress={() => saveWeek(u, null)} accessibilityRole="button" accessibilityLabel={'Kembalikan ' + u.fullName + ' ke jam kantor'}>
+            <TouchableOpacity style={styles.textBtn} onPress={() => saveWeek(u, null)} accessibilityRole="button" accessibilityLabel={t('Kembalikan ' + u.fullName + ' ke jam kantor')}>
               <Text style={styles.linkText}>Pakai jam kantor</Text>
             </TouchableOpacity>
           )}
@@ -291,7 +292,7 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
             const label = week[d] === OFF ? 'Libur' : s ? s.startTime : 'Kantor';
             return (
               <TouchableOpacity key={d} onPress={() => paint(u, active, d)} disabled={busy} style={[styles.dayCell, { backgroundColor: c.bg }]}
-                accessibilityRole="button" accessibilityLabel={u.fullName + ', ' + DAY_LABELS[d] + ': ' + (s ? s.name : label)}>
+                accessibilityRole="button" accessibilityLabel={t(u.fullName + ', ' + DAY_LABELS[d] + ': ' + (s ? s.name : label))}>
                 <Text style={[styles.dayName, { color: c.text }]}>{DAY_LABELS[d]}</Text>
                 <Text style={[styles.dayValue, { color: c.text }]} numberOfLines={1}>{label}</Text>
               </TouchableOpacity>
@@ -459,7 +460,7 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
                                 <TouchableOpacity key={k} style={[styles.colorBtn, on && styles.optionOn]} disabled={taken}
                                   onPress={() => { select(); setForm((f) => ({ ...f, color: k })); }}
                                   accessibilityRole="radio" accessibilityState={{ checked: on, disabled: taken }}
-                                  accessibilityLabel={COLOR_NAMES[k] + (taken ? ', dipakai ' + owner.name : '')}>
+                                  accessibilityLabel={t(COLOR_NAMES[k] + (taken ? ', dipakai ' + owner.name : ''))}>
                                   <View style={[styles.colorSwatch, { backgroundColor: shiftColors[k] }, taken && { opacity: 0.3 }]}>
                                     {on && <Feather name="check" size={18} color={colors.ink} />}
                                   </View>

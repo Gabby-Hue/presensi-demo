@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { Text } from './Text';
 import { colors, fontSize } from '../../theme';
 import { railPos } from '../../utils/rail';
+import { t } from '../../i18n';
 
 interface Props {
   start: string; // HH:mm
@@ -31,7 +32,7 @@ export const DayRail: React.FC<Props> = ({ start, end, now, clockIn, clockOut, o
   return (
     <View
       accessible
-      accessibilityLabel={`Jam kerja ${start} sampai ${end}. ${clockIn ? `Masuk ${clockIn}.` : 'Belum masuk.'} ${clockOut ? `Pulang ${clockOut}.` : ''}`}
+      accessibilityLabel={t(`Jam kerja ${start} sampai ${end}. ${clockIn ? `Masuk ${clockIn}.` : 'Belum masuk.'} ${clockOut ? `Pulang ${clockOut}.` : ''}`)}
     >
       <View style={styles.lane}>
         <View style={[styles.track, { backgroundColor: track }]} />

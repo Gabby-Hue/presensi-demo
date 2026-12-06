@@ -25,12 +25,14 @@ import { supabase } from './src/lib/supabase';
 import { INITIAL_OFFICE_SETTINGS, INITIAL_USERS } from './src/services/mockData';
 import { Header } from './src/components/ui/Header';
 import { colors } from './src/theme';
+import { useLang } from './src/i18n';
 import { LoginScreen } from './src/components/auth/LoginScreen';
 import { AdminDashboard } from './src/components/admin/AdminDashboard';
 import { AttendanceHub } from './src/components/user/AttendanceHub';
 import { ProfileScreen } from './src/components/user/ProfileScreen';
 
 function AppContent() {
+  useLang(); // gambar ulang semua layar saat bahasa diganti
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [officeSettings, setOfficeSettings] = useState<OfficeSettings | null>(null);
   const [officeList, setOfficeList] = useState<OfficeSettings[]>([]);

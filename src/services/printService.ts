@@ -6,10 +6,12 @@ import type { Payslip } from './payrollService';
 import { todayWIB } from '../utils/dates';
 import { getHolidayName } from '../utils/holidays';
 import { DayStatus, DAY_WORD, buildMonthDays } from '../utils/monthDays';
-import { DaySchedule, monthLabel, payLines, rupiah, terbilang } from '../utils/payroll';
+import { DaySchedule, inWords, monthLabel, payLines, rupiah, terbilang } from '../utils/payroll';
 import { deptName } from '../utils/staff';
 
 // Isi berasal dari karyawan dan admin, jadi semua teks wajib lewat esc() sebelum masuk HTML.
+import { getLang, t } from '../i18n';
+
 const esc = (s: unknown) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
@@ -94,8 +96,8 @@ function openSheet(s: Sheet) {
     Alert.alert('Cetak', 'Buka aplikasi lewat browser untuk mencetak atau menyimpan PDF.');
     return;
   }
-  const html = `<!DOCTYPE html>
-<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=850"><title>${esc(s.fileName)}</title><style>${css(window.location.origin)}</style></head><body>
+  const page = `<!DOCTYPE html>
+<html lang="${getLang()}"><head><meta charset="utf-8"><meta name="viewport" content="width=850"><title>${esc(t(s.fileName))}</title><style>${css(window.location.origin)}</style></head><body>
 <div class="bar"><button class="main" onclick="window.print()">Cetak atau simpan PDF</button><button onclick="window.close()">Tutup</button></div>
 <table class="sheet${s.roomy ? ' roomy' : ''}"><thead><tr><td class="gap"></td></tr></thead><tfoot><tr><td class="gap"></td></tr></tfoot><tbody><tr><td>
 <div class="kop"><img src="${window.location.origin}/logo.png" alt=""><div><h1>${esc(s.title)}</h1><p>${esc(s.period)}</p></div>${s.company ? `<div class="org">${esc(s.company)}</div>` : ''}</div>
@@ -106,6 +108,9 @@ ${s.body}
 </td></tr></tbody></table>
 <script>window.onload = function () { document.fonts.ready.then(function () { setTimeout(function () { window.print(); }, 100); }); };</script>
 </body></html>`;
+  // Teks di antara tag ikut bahasa yang dipilih; bagian style dilewati
+  const cut = page.indexOf('</style>');
+  const html = page.slice(0, cut) + page.slice(cut).replace(/>([^<>]+)(?=<)/g, (_, text) => '>' + t(text));
 
   let doc = window.open('', '_blank')?.document;
   if (!doc) {
@@ -133,7 +138,7 @@ export interface SlipPrintData {
 
 /** 505 menit -> '8:25' */
 const hm = (min: number) => (min > 0 ? `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}` : '');
-const minutes = (n: number) => (n > 0 ? n + ' menit' : '');
+const minutes = (n: number) => (n > 0 ? n + (getLang() === 'en' ? ' mnt' : ' menit') : ''); // 'minutes' tidak muat di kolomnya
 
 /** Rekap kehadiran satu bulan. Status dari fungsi kalender; telat dan lembur memakai aturan gaji. */
 export function printAttendanceSlip({ user, year, month, records: all, schedule }: SlipPrintData) {
@@ -159,7 +164,7 @@ export function printAttendanceSlip({ user, year, month, records: all, schedule 
   const total = (k: 'worked' | 'late' | 'overtime') => days.reduce((n, d) => n + d[k], 0);
 
   const rows = days.map((d) => {
-    const weekday = new Date(d.date + 'T00:00:00Z').toLocaleDateString('id-ID', { weekday: 'long', timeZone: 'UTC' });
+    const weekday = new Date(d.date + 'T00:00:00Z').toLocaleDateString('id-ID', { weekday: getLang() === 'en' ? 'short' : 'long', timeZone: 'UTC' });
     const tone = d.status === 'absen' ? 'bad' : d.status === 'telat' || d.status === 'satu_sesi' ? 'warn' : '';
     const row = ['libur', 'belum_bergabung'].includes(d.status) ? 'off' : d.status === 'akan_datang' ? 'next' : '';
     return `<tr class="${row}"><td>${Number(d.date.slice(8))}</td><td>${weekday}</td><td>${d.off ? '' : esc(d.sched.start + ' - ' + d.sched.end)}</td><td>${clock(d.masuk?.clockInTime)}</td><td>${clock(d.pulang?.clockInTime)}</td><td>${hm(d.worked)}</td><td>${minutes(d.late)}</td><td>${hm(d.overtime)}</td><td><span class="${tone}">${DAY_WORD[d.status]}</span>${d.note ? (DAY_WORD[d.status] ? ', ' : '') + esc(d.note) : ''}</td></tr>`;
@@ -173,9 +178,9 @@ export function printAttendanceSlip({ user, year, month, records: all, schedule 
     company: user.companyName,
     facts: [['Nama', user.fullName], ['Departemen', deptName(user.department)], ['Lokasi absen', office || 'Belum ada'], ['Hari kerja', days.filter((d) => !d.off && d.date >= joined).length + ' hari']],
     body: stats([['Tepat waktu', count('lengkap', 'lengkap_izin')], ['Telat', count('telat')], ['Satu sesi', count('satu_sesi')], ['Izin', count('izin')], ['Sakit', count('sakit')], ['Alpa', count('absen')]]) +
-      `<table class="list"><thead><tr><th style="width:8mm">Tgl</th><th style="width:15mm">Hari</th><th style="width:25mm">Jadwal</th><th style="width:14mm">Masuk</th><th style="width:14mm">Pulang</th><th style="width:18mm">Jam kerja</th><th style="width:19mm">Telat</th><th style="width:16mm">Lembur</th><th>Keterangan</th></tr></thead><tbody>${rows.join('')}<tr class="sum"><td colspan="5">Total</td><td>${hm(total('worked')) || '0:00'}</td><td>${total('late')} menit</td><td>${hm(total('overtime')) || '0:00'}</td><td></td></tr></tbody></table>`,
+      `<table class="list"><thead><tr><th style="width:8mm">Tgl</th><th style="width:15mm">Hari</th><th style="width:25mm">Jadwal</th><th style="width:14mm">Masuk</th><th style="width:14mm">Pulang</th><th style="width:18mm">Jam kerja</th><th style="width:19mm">Telat</th><th style="width:16mm">Lembur</th><th>Keterangan</th></tr></thead><tbody>${rows.join('')}<tr class="sum"><td colspan="5">Total</td><td>${hm(total('worked')) || '0:00'}</td><td>${minutes(total('late')) || '0'}</td><td>${hm(total('overtime')) || '0:00'}</td><td></td></tr></tbody></table>`,
     signer: user.fullName,
-    signerRole: 'Karyawan',
+    signerRole: getLang() === 'en' ? 'Employee' : 'Karyawan',
     foot: `Jam dalam WIB.${days[days.length - 1].date > today ? ' Data sampai ' + longDate(new Date()) + '.' : ''} Dicetak dari PresensiPro, ${longDate(new Date())}.`,
   });
 }
@@ -197,7 +202,7 @@ export function printPayslip(slip: Payslip, companyName?: string) {
     facts: [['Nama', slip.userName], ['Departemen', deptName(slip.department)]],
     body: stats([['Hari kerja', a.hariKerja], ['Hadir', a.hadir], ['Telat', a.terlambat], ['Izin', a.izin], ['Sakit', a.sakit], ['Alpa', a.alpha], ['Jam lembur', String(a.jamLembur).replace('.', ',')]]) +
       `<div class="cols">${table('Pendapatan', pay.income, 'Total pendapatan', pay.incomeTotal)}${table('Potongan', pay.cuts, 'Total potongan', pay.cutTotal)}</div>` +
-      `<div class="net"><div><strong>Gaji diterima</strong><p>${terbilang(slip.total)} rupiah</p></div><b>${rupiah(slip.total)}</b></div>` +
+      `<div class="net"><div><strong>Gaji diterima</strong><p>${getLang() === 'en' ? inWords(slip.total) : terbilang(slip.total)} rupiah</p></div><b>${rupiah(slip.total)}</b></div>` +
       (slip.note ? `<p class="note">Catatan: ${esc(slip.note)}</p>` : ''),
     signer: slip.userName,
     signerRole: 'Penerima',

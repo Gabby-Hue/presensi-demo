@@ -19,6 +19,7 @@ import { select, succeed, fail } from '../../services/feedbackService';
 import { formatTimeInput, officeHoursError, startTimeChange } from '../../utils/time';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { AttendanceService } from '../../services/attendanceService';
+import { t } from '../../i18n';
 
 interface OfficeManagerProps {
   offices: OfficeSettings[];
@@ -752,7 +753,7 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
                   }}
                   style={[styles.swatch, { backgroundColor: c }, form.color === c && styles.swatchActive]}
                   accessibilityRole="button"
-                  accessibilityLabel={'Warna ' + (n + 1)}
+                  accessibilityLabel={t('Warna ' + (n + 1))}
                   accessibilityState={{ selected: form.color === c }}
                 >
                   {form.color === c && <Feather name="check" size={18} color={colors.surface} />}

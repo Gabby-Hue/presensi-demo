@@ -4,6 +4,7 @@ import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Text } from './Text';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { select } from '../../services/feedbackService';
+import { t } from '../../i18n';
 
 export interface Part {
   key: string;
@@ -15,12 +16,12 @@ export interface Part {
 /** Pilihan sebaris; membungkus ke baris baru kalau layar sempit. */
 export function Choices<T extends string | number>({ label, options, value, onChange }: {
   label: string;
-  options: ReadonlyArray<{ value: T; label: string }>;
+  options: ReadonlyArray<{ value: T; label: string; icon?: React.ReactNode }>;
   value: T;
   onChange: (v: T) => void;
 }) {
   return (
-    <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel={label}>
+    <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel={t(label)}>
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -34,6 +35,7 @@ export function Choices<T extends string | number>({ label, options, value, onCh
             accessibilityRole="radio"
             accessibilityState={{ checked: on }}
           >
+            {o.icon}
             <Text style={[styles.choiceText, on && styles.choiceTextOn]}>{o.label}</Text>
           </TouchableOpacity>
         );
@@ -68,7 +70,7 @@ export const Donut: React.FC<{ parts: Part[]; unit: string; size?: number }> = (
   const hole = size * 0.6;
   return (
     <View style={styles.donutRow}>
-      <View style={{ width: size, height: size }} accessible accessibilityRole="image" accessibilityLabel={parts.map((p) => `${p.label} ${p.value}`).join(', ')}>
+      <View style={{ width: size, height: size }} accessible accessibilityRole="image" accessibilityLabel={t(parts.map((p) => `${p.label} ${p.value}`).join(', '))}>
         {slices.map((s) => (
           <React.Fragment key={s.key}>
             <Slice size={size} from={s.from} sweep={Math.min(180, s.sweep)} color={s.color} />
@@ -137,7 +139,7 @@ export const StackedColumns: React.FC<{ columns: Column[]; hint: string }> = ({ 
             style={styles.col}
             onPress={() => setPicked(picked === c.key ? null : c.key)}
             accessibilityRole="button"
-            accessibilityLabel={text(c)}
+            accessibilityLabel={t(text(c))}
           >
             <View
               style={[
@@ -188,7 +190,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     overflow: 'hidden',
   },
-  choice: { minHeight: 44, paddingHorizontal: 14, justifyContent: 'center' },
+  choice: { minHeight: 44, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 8 },
   choiceOn: { backgroundColor: colors.primarySoft },
   choiceText: { fontSize: fontSize.sm, fontWeight: '500', color: colors.muted },
   choiceTextOn: { color: colors.primaryDark, fontWeight: '600' },

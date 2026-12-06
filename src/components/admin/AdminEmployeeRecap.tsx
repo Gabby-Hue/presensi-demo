@@ -23,6 +23,7 @@ import { Button } from '../ui/Button';
 import { PeriodPicker } from '../ui/PeriodPicker';
 import { Period, inPeriod, monthPeriod, periodSlug } from '../../utils/period';
 import { colors, fontSize, neoShadow, radius, spacing } from '../../theme';
+import { t } from '../../i18n';
 
 interface AdminEmployeeRecapProps {
   visible: boolean;
@@ -161,7 +162,7 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
             <Text style={styles.title} accessibilityRole="header">{employee.fullName}</Text>
             <Text style={styles.sub}>{[employee.department, employee.email].filter(Boolean).join(', ')}</Text>
           </View>
-          <TouchableOpacity onPress={onClose} style={styles.closeBtn} hitSlop={12} accessibilityRole="button" accessibilityLabel="Tutup">
+          <TouchableOpacity onPress={onClose} style={styles.closeBtn} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('Tutup')}>
             <Feather name="x" size={22} color={colors.ink} />
           </TouchableOpacity>
         </View>

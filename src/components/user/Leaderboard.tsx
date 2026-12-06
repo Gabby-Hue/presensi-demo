@@ -15,6 +15,7 @@ import { swapOverrides } from '../../utils/shifts';
 import { todayWIB } from '../../utils/dates';
 import { colors, fontSize, spacing } from '../../theme';
 import { Modal } from '../ui/Modal';
+import { t } from '../../i18n';
 
 export type LeaderRow = Insights['leaderboard'][number];
 
@@ -97,7 +98,7 @@ export const LeaderboardButton: React.FC<{ rank?: number; onPress: () => void; c
     onPress={onPress}
     activeOpacity={0.7}
     accessibilityRole="button"
-    accessibilityLabel={rank ? `Peringkat bulan ini, Anda nomor ${rank}` : 'Peringkat bulan ini'}
+    accessibilityLabel={t(rank ? `Peringkat bulan ini, Anda nomor ${rank}` : 'Peringkat bulan ini')}
     style={styles.btn}
   >
     <Feather name="award" size={20} color={color} />

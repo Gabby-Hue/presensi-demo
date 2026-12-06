@@ -10,6 +10,7 @@ import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, radius } from '../../theme';
 import { select, succeed, fail } from '../../services/feedbackService';
 import { PushState, enablePush, getPushState } from '../../services/notificationService';
+import { t } from '../../i18n';
 
 const DISMISS_KEY = 'push-prompt-dismissed';
 
@@ -70,7 +71,7 @@ export const PushPrompt: React.FC<{ userId: string }> = ({ userId }) => {
           </TouchableOpacity>
         )}
       </View>
-      <TouchableOpacity onPress={dismiss} hitSlop={12} accessibilityRole="button" accessibilityLabel="Tutup ajakan notifikasi">
+      <TouchableOpacity onPress={dismiss} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('Tutup ajakan notifikasi')}>
         <Feather name="x" size={18} color={colors.muted} />
       </TouchableOpacity>
     </View>

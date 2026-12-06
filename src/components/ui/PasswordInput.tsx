@@ -4,6 +4,7 @@ import { StyleSheet, TextInputProps, TouchableOpacity, View } from 'react-native
 import { Feather } from '@expo/vector-icons';
 import { TextInput, fieldBox } from './Text';
 import { colors, fontSize, radius, touch } from '../../theme';
+import { t } from '../../i18n';
 
 export const PasswordInput: React.FC<TextInputProps> = ({ style, ...props }) => {
   const [show, setShow] = useState(false);
@@ -14,7 +15,7 @@ export const PasswordInput: React.FC<TextInputProps> = ({ style, ...props }) => 
         style={styles.eye}
         onPress={() => setShow(!show)}
         accessibilityRole="button"
-        accessibilityLabel={show ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+        accessibilityLabel={t(show ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi')}
       >
         <Feather name={show ? 'eye-off' : 'eye'} size={20} color={colors.muted} />
       </TouchableOpacity>

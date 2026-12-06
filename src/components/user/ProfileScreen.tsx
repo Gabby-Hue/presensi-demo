@@ -22,6 +22,8 @@ import { StorageService } from '../../services/storageService';
 import { AttendanceService } from '../../services/attendanceService';
 import { succeed, fail, select, tap } from '../../services/feedbackService';
 import { colors, fontSize, radius, spacing, touch } from '../../theme';
+import { LANGS, setLang, t, useLang } from '../../i18n';
+import { Choices } from '../ui/Chart';
 import { Avatar } from '../ui/Avatar';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -217,6 +219,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
     setPhotoPickerModal(true);
   };
 
+  const lang = useLang();
   const isWide = useWindowDimensions().width >= 900;
   const ContainerComp = isBottomSheet ? View : SafeAreaView;
   const containerProps = isBottomSheet ? { style: { flex: 1, backgroundColor: colors.surface } } : { style: styles.container, edges: ['top', 'bottom', 'left', 'right'] as any };
@@ -226,7 +229,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       {/* Bilah atas hanya jika bukan bottom sheet */}
       {!isBottomSheet && (
         <View style={styles.topNav}>
-          <TouchableOpacity activeOpacity={0.7} onPress={onBack} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Kembali">
+          <TouchableOpacity activeOpacity={0.7} onPress={onBack} style={styles.backBtn} accessibilityRole="button" accessibilityLabel={t('Kembali')}>
             <Feather name="arrow-left" size={22} color={colors.ink} />
           </TouchableOpacity>
           <Text style={styles.navTitle} accessibilityRole="header">Profil</Text>
@@ -246,7 +249,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             onPress={openPhotoPicker}
             style={styles.avatar}
             accessibilityRole="button"
-            accessibilityLabel="Ubah foto profil"
+            accessibilityLabel={t('Ubah foto profil')}
           >
             <Avatar name={user.fullName} url={avatarUrl} size={88} />
             {uploadingAvatar && (
@@ -319,6 +322,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               </View>
             ))}
             <Button title="Simpan info pribadi" onPress={saveInfo} loading={savingInfo} />
+          </View>
+        </Card>
+
+        <Card title="Bahasa">
+          <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
+            <Choices label="Bahasa" options={LANGS} value={lang} onChange={setLang} />
           </View>
         </Card>
 

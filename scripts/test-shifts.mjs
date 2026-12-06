@@ -151,3 +151,7 @@ const { INDONESIAN_HOLIDAYS } = req(join(out, 'utils/holidays.js'));
 const sql = readFileSync('supabase/migrations/20261203180000_attendance_integrity.sql', 'utf8');
 assert.deepEqual([...sql.matchAll(/\('(\d{4}-\d\d-\d\d)'\)/g)].map((m) => m[1]).sort(), Object.keys(INDONESIAN_HOLIDAYS).sort());
 console.log('OK');
+
+// Jumlah gaji dalam kata untuk slip berbahasa Inggris
+const { inWords } = req(join(out, 'utils/payroll.js'));
+assert.deepEqual([0, 15, 100, 21000, 5072000, 1250300].map(inWords), ['Zero', 'Fifteen', 'One hundred', 'Twenty-one thousand', 'Five million seventy-two thousand', 'One million two hundred fifty thousand three hundred']);

@@ -14,6 +14,7 @@ import { select } from '../../services/feedbackService';
 import { DaySchedule, isRegularOff } from '../../utils/payroll';
 import { DayStatus, buildAttendanceMap, getDayStatus } from '../../utils/monthDays';
 import { isNationalHoliday, getHolidayName } from '../../utils/holidays';
+import { t } from '../../i18n';
 
 /** Palet status kalender (dipakai tile, legenda, dan ringkasan). */
 export const DAY_PALETTE = {
@@ -215,7 +216,7 @@ export const MonthAttendanceCalendar: React.FC<MonthAttendanceCalendarProps> = (
               style={styles.chevronBtn}
               activeOpacity={0.7}
               accessibilityRole="button"
-              accessibilityLabel="Bulan sebelumnya"
+              accessibilityLabel={t('Bulan sebelumnya')}
             >
               <Feather name="chevron-left" size={22} color={colors.ink} />
             </TouchableOpacity>
@@ -224,7 +225,7 @@ export const MonthAttendanceCalendar: React.FC<MonthAttendanceCalendarProps> = (
               style={styles.chevronBtn}
               activeOpacity={0.7}
               accessibilityRole="button"
-              accessibilityLabel="Bulan berikutnya"
+              accessibilityLabel={t('Bulan berikutnya')}
             >
               <Feather name="chevron-right" size={22} color={colors.ink} />
             </TouchableOpacity>
@@ -274,7 +275,7 @@ export const MonthAttendanceCalendar: React.FC<MonthAttendanceCalendarProps> = (
                 }}
                 accessibilityRole="button"
                 accessibilityState={{ selected: isSelected }}
-                accessibilityLabel={cell.day + ' ' + STATUS_LABEL[c.status] + (c.late && c.status !== 'telat' ? ', terlambat' : '')}
+                accessibilityLabel={t(cell.day + ' ' + STATUS_LABEL[c.status] + (c.late && c.status !== 'telat' ? ', terlambat' : ''))}
                 style={[
                   styles.dayTile,
                   {

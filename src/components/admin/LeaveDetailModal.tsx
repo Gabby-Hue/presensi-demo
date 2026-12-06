@@ -13,6 +13,7 @@ import { Modal } from '../ui/Modal';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { monthLabel } from '../../utils/payroll';
+import { t } from '../../i18n';
 
 /** '2026-12-10', '2026-12-11' -> '10 sampai 11 Desember 2026' */
 export const readableDates = (start: string, end?: string) => {
@@ -175,7 +176,7 @@ export const LeaveDetailModal: React.FC<LeaveDetailModalProps> = ({
         <View style={styles.section}>
           <Text style={styles.noteLabel}>Dokumen pendukung</Text>
           {/\.(png|jpe?g|webp|gif)(\?|#|$)/i.test(record.documentUrl) ? (
-            <Image source={{ uri: record.documentUrl }} style={styles.docImage} resizeMode="contain" accessibilityLabel="Dokumen pendukung" />
+            <Image source={{ uri: record.documentUrl }} style={styles.docImage} resizeMode="contain" accessibilityLabel={t('Dokumen pendukung')} />
           ) : (
             <Button
               title="Buka dokumen"
@@ -189,7 +190,7 @@ export const LeaveDetailModal: React.FC<LeaveDetailModalProps> = ({
       {record.photoUrl && (
         <View style={styles.section}>
           <Text style={styles.noteLabel}>Foto</Text>
-          <Image source={{ uri: record.photoUrl }} style={[styles.docImage, { height: 420 }]} resizeMode="contain" accessibilityLabel={'Foto ' + record.userName} />
+          <Image source={{ uri: record.photoUrl }} style={[styles.docImage, { height: 420 }]} resizeMode="contain" accessibilityLabel={t('Foto ' + record.userName)} />
         </View>
       )}
 

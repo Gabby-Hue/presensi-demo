@@ -3,6 +3,7 @@ import React from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { colors, radius } from '../../theme';
+import { t } from '../../i18n';
 
 interface Props {
   icon: keyof typeof Feather.glyphMap;
@@ -21,7 +22,7 @@ export const IconButton: React.FC<Props> = ({ icon, label, onPress, danger, disa
     onPress={onPress}
     disabled={disabled}
     accessibilityRole="button"
-    accessibilityLabel={label}
+    accessibilityLabel={t(label)}
   >
     <Feather name={icon} size={20} color={disabled ? colors.faint : danger ? colors.dangerInk : colors.primaryDark} />
   </TouchableOpacity>

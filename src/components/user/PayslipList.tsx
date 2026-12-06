@@ -14,6 +14,7 @@ import { colors, fontSize, spacing } from '../../theme';
 import { monthLabel, rupiah } from '../../utils/payroll';
 import { Button } from '../ui/Button';
 import { PayBreakdown } from '../ui/PayBreakdown';
+import { t } from '../../i18n';
 
 /** Slip gaji milik karyawan yang login (hanya yang sudah difinalkan admin). */
 export const PayslipList: React.FC<{ user: UserProfile }> = ({ user }) => {
@@ -35,7 +36,7 @@ export const PayslipList: React.FC<{ user: UserProfile }> = ({ user }) => {
         return (
           <View key={s.id} style={i > 0 && styles.rule}>
             <TouchableOpacity style={styles.head} onPress={() => { select(); setOpenId(open ? null : s.id); }}
-              accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={'Slip gaji ' + monthLabel(s.month)}>
+              accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={t('Slip gaji ' + monthLabel(s.month))}>
               <Text style={styles.month}>{monthLabel(s.month)}</Text>
               <Text style={styles.total}>{rupiah(s.total)}</Text>
               <Feather name={open ? 'chevron-up' : 'chevron-down'} size={20} color={colors.muted} />

@@ -9,6 +9,7 @@ import { Button } from '../ui/Button';
 import { PercentInput } from '../ui/PercentInput';
 import { Text, TextInput } from '../ui/Text';
 import { colors, fontSize, radius, spacing, touch } from '../../theme';
+import { t } from '../../i18n';
 
 interface Props {
   staff: UserProfile[];
@@ -62,7 +63,7 @@ export const BulkSalary: React.FC<Props> = ({ staff, salaries, busy, error, onSa
         </View>
       </View>
       <TouchableOpacity style={styles.check} onPress={() => setSame(same.bpjs ? { base: same.base, allowance: same.allowance } : { ...same, bpjs: DEFAULT_BPJS })}
-        accessibilityRole="checkbox" accessibilityState={{ checked: !!same.bpjs }} accessibilityLabel="Potong BPJS juga">
+        accessibilityRole="checkbox" accessibilityState={{ checked: !!same.bpjs }} accessibilityLabel={t('Potong BPJS juga')}>
         <View style={[styles.box, !!same.bpjs && styles.boxOn]}>{same.bpjs && <Feather name="check" size={16} color={colors.surface} />}</View>
         <Text style={[styles.label, { marginBottom: 0 }]}>Potong BPJS juga</Text>
       </TouchableOpacity>

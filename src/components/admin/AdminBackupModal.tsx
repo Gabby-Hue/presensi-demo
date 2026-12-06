@@ -19,6 +19,7 @@ import { Period, inPeriod, monthPeriod, periodLabel, periodSlug } from '../../ut
 import { todayWIB } from '../../utils/dates';
 import { colors, fontSize, neoShadow, radius, spacing, touch } from '../../theme';
 import { select, succeed, tap } from '../../services/feedbackService';
+import { t } from '../../i18n';
 
 export interface AdminBackupModalProps {
   visible: boolean;
@@ -241,7 +242,7 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
               }}
               style={styles.closeBtn}
               accessibilityRole="button"
-              accessibilityLabel="Tutup"
+              accessibilityLabel={t('Tutup')}
             >
               <Feather name="x" size={22} color={colors.ink} />
             </TouchableOpacity>

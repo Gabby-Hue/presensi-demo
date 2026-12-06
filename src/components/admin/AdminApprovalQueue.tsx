@@ -16,6 +16,7 @@ import { deptName } from '../../utils/staff';
 import { requestInfo } from './LeaveDetailModal';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { select } from '../../services/feedbackService';
+import { t } from '../../i18n';
 
 interface AdminApprovalQueueProps {
   requests: AttendanceRecord[];
@@ -65,7 +66,7 @@ export const AdminApprovalQueue: React.FC<AdminApprovalQueueProps> = ({ requests
             <View key={item.id} style={styles.line}>
             {shown.length > 1 && (
               <TouchableOpacity style={styles.pick} onPress={() => { select(); setPicked(on ? picked.filter((id) => id !== item.id) : [...picked, item.id]); }}
-                accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={`Pilih pengajuan ${info.kind} ${item.userName}`}>
+                accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={t(`Pilih pengajuan ${info.kind} ${item.userName}`)}>
                 {box(on)}
               </TouchableOpacity>
             )}
@@ -77,7 +78,7 @@ export const AdminApprovalQueue: React.FC<AdminApprovalQueueProps> = ({ requests
               }}
               style={styles.row}
               accessibilityRole="button"
-              accessibilityLabel={`Periksa pengajuan ${info.kind} ${item.userName}, ${info.dates}`}
+              accessibilityLabel={t(`Periksa pengajuan ${info.kind} ${item.userName}, ${info.dates}`)}
             >
               <View style={styles.body}>
                 <Text style={styles.sentence}>

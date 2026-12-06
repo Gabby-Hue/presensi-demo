@@ -17,6 +17,7 @@ import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, radius, spacing, touch } from '../../theme';
 import { select, succeed, fail } from '../../services/feedbackService';
 import { SelectDropdown } from '../ui/SelectDropdown';
+import { t } from '../../i18n';
 
 interface AdminCompanyManagerProps {
   currentAdmin: UserProfile;
@@ -318,7 +319,7 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
                   setNewPassword('');
                 }}
                 accessibilityRole="button"
-                accessibilityLabel={'Ganti kata sandi ' + a.fullName}
+                accessibilityLabel={t('Ganti kata sandi ' + a.fullName)}
               >
                 <Text style={styles.linkText}>Ganti kata sandi</Text>
               </TouchableOpacity>

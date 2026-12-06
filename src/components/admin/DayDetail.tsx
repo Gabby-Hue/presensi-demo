@@ -12,6 +12,7 @@ import { DayRail } from '../ui/DayRail';
 import { MapView } from '../ui/MapView';
 import { Text } from '../ui/Text';
 import { requestInfo } from './LeaveDetailModal';
+import { t } from '../../i18n';
 
 interface Props {
   day: MonthDay;
@@ -46,7 +47,7 @@ export const DayDetail: React.FC<Props> = ({ day, records, offices, onOpen }) =>
     <View style={styles.session}>
       <Text style={styles.sessionTitle}>{title}</Text>
       {r ? (
-        <TouchableOpacity activeOpacity={0.8} onPress={() => onOpen(r)} accessibilityRole="button" accessibilityLabel={`Buka rincian absen ${title.toLowerCase()}`}>
+        <TouchableOpacity activeOpacity={0.8} onPress={() => onOpen(r)} accessibilityRole="button" accessibilityLabel={t(`Buka rincian absen ${title.toLowerCase()}`)}>
           {r.photoUrl ? (
             <Image source={{ uri: r.photoUrl }} style={styles.photo} resizeMode="contain" />
           ) : (
@@ -66,7 +67,7 @@ export const DayDetail: React.FC<Props> = ({ day, records, offices, onOpen }) =>
           onPress={() => Linking.openURL(`https://www.google.com/maps?q=${r.latitude},${r.longitude}`).catch(() => {})}
           style={styles.link}
           accessibilityRole="link"
-          accessibilityLabel={`Buka lokasi ${title.toLowerCase()} di Google Maps`}
+          accessibilityLabel={t(`Buka lokasi ${title.toLowerCase()} di Google Maps`)}
         >
           <Text style={styles.linkText}>Google Maps</Text>
         </TouchableOpacity>

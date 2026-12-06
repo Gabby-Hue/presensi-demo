@@ -100,3 +100,9 @@ Status ditulis sebagai kata berwarna (`ui/Badge`, tanpa kotak). Jumlah di dalam 
 - Sebulan: satu tabel per departemen, warna kalender ditambah huruf. Ketuk kotak membuka `DayDetail`, yang juga dipakai riwayat karyawan.
 - Pilih dulu jenisnya, Hari ini, Sebulan, atau Kegiatan. Judul, isi, dan satu tombol unduh mengikuti pilihan itu; periode dan karyawan dipilih di dialog unduh.
 - Ketuk nama untuk melihat, ikon unduh hanya di baris departemen. Unduhan untuk menghitung gaji ada di menu Gaji.
+
+## Bahasa
+
+- Teks di kode tetap ditulis dalam bahasa Indonesia. `Text`, `TextInput`, `Alert`, lembar cetak, dan Excel menerjemahkannya lewat `src/i18n/en.json`. Label pembaca layar di komponen react-native memakai `t()`.
+- Menambah atau mengubah kalimat berarti menambah barisnya di `en.json` (`{1}` untuk bagian yang berubah). Kalimat yang belum ada tampil dalam bahasa Indonesia.
+- Data karyawan, stempel foto, dan notifikasi HP tidak diterjemahkan.

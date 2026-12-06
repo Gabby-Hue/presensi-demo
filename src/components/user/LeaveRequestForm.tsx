@@ -20,6 +20,7 @@ import { select } from '../../services/feedbackService';
 import { todayWIB } from '../../utils/dates';
 import { formatTimeInput, maxOvertimeHours, overtimeHours } from '../../utils/time';
 import { checkLeaveQuota } from '../../utils/payroll';
+import { t } from '../../i18n';
 
 const CAL_MONTH_NAMES = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
@@ -276,7 +277,7 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
         onPress={() => openPicker(which)}
         style={[styles.dateButton, error?.field === 'date' && styles.inputError]}
         accessibilityRole="button"
-        accessibilityLabel={`${label}, ${formatDisplayDate(value)}`}
+        accessibilityLabel={t(`${label}, ${formatDisplayDate(value)}`)}
       >
         <Text style={styles.dateValue}>{formatDisplayDate(value)}</Text>
         <Feather name="calendar" size={18} color={colors.muted} />
@@ -560,7 +561,7 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
           <TouchableOpacity
             activeOpacity={0.7}
             accessibilityRole="button"
-            accessibilityLabel="Bulan sebelumnya"
+            accessibilityLabel={t('Bulan sebelumnya')}
             onPress={() => {
               select();
               const d = new Date(pickerYear, pickerMonth - 1, 1);
@@ -577,7 +578,7 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
           <TouchableOpacity
             activeOpacity={0.7}
             accessibilityRole="button"
-            accessibilityLabel="Bulan berikutnya"
+            accessibilityLabel={t('Bulan berikutnya')}
             onPress={() => {
               select();
               const d = new Date(pickerYear, pickerMonth + 1, 1);
@@ -615,7 +616,7 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
                     activeOpacity={0.75}
                     onPress={() => handlePickDay(day)}
                     accessibilityRole="button"
-                    accessibilityLabel={formatDisplayDate(key)}
+                    accessibilityLabel={t(formatDisplayDate(key))}
                     accessibilityState={{ selected: isActive }}
                     style={[styles.calDay, key === today && styles.calDayToday, isActive && styles.calDayActive]}
                   >

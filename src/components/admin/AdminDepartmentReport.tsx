@@ -29,6 +29,7 @@ import { MonthGrid } from './MonthGrid';
 import { OfficeSettings } from '../../types/attendance';
 import { colors, fontSize, radius, spacing, touch } from '../../theme';
 import { select, succeed } from '../../services/feedbackService';
+import { t } from '../../i18n';
 
 // Jam HH:MM WIB. Timestamp ber-zona (UTC/offset) dikonversi ke WIB; string lokal tanpa zona dipakai apa adanya.
 function clockWIB(s: string): string {
@@ -398,7 +399,7 @@ export const AdminDepartmentReport: React.FC<AdminDepartmentReportProps> = ({ us
                         style={[styles.row, styles.staffRow]}
                         onPress={() => (isActivity ? openStaffActivitiesModal(emp) : onSelectEmployee(emp))}
                         accessibilityRole="button"
-                        accessibilityLabel={(isActivity ? 'Lihat kegiatan ' : 'Lihat riwayat absen ') + emp.fullName}
+                        accessibilityLabel={t((isActivity ? 'Lihat kegiatan ' : 'Lihat riwayat absen ') + emp.fullName)}
                       >
                         <View style={styles.rowMain}>
                           <Text style={styles.staffName}>{emp.fullName}</Text>
@@ -517,7 +518,7 @@ export const AdminDepartmentReport: React.FC<AdminDepartmentReportProps> = ({ us
                   activeOpacity={0.85}
                   onPress={() => setPreviewPhotoUrl(act.photoUrl || null)}
                   accessibilityRole="button"
-                  accessibilityLabel="Perbesar foto kegiatan"
+                  accessibilityLabel={t('Perbesar foto kegiatan')}
                   style={styles.thumb}
                 >
                   <Image source={{ uri: act.photoUrl }} style={styles.thumbImg} />

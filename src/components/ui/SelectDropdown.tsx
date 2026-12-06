@@ -5,6 +5,7 @@ import { Popover } from './Popover';
 import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, radius, touch } from '../../theme';
 import { select } from '../../services/feedbackService';
+import { t } from '../../i18n';
 
 export interface SelectOption {
   value: string;
@@ -39,7 +40,7 @@ export const FieldTrigger: React.FC<{
     onPress={onPress}
     style={[styles.trigger, open && styles.triggerOpen]}
     accessibilityRole="button"
-    accessibilityLabel={accessibilityLabel}
+    accessibilityLabel={t(accessibilityLabel)}
     accessibilityState={{ expanded: open }}
   >
     <Text style={[styles.triggerText, empty && styles.placeholder]} numberOfLines={1}>{text}</Text>

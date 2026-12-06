@@ -7,6 +7,7 @@ import { Avatar } from './Avatar';
 import { Text } from './Text';
 import { select } from '../../services/feedbackService';
 import { colors, fontSize, spacing } from '../../theme';
+import { t } from '../../i18n';
 
 export type UserTabKey = 'presensi' | 'kegiatan' | 'profil' | 'kalender' | 'izin';
 
@@ -60,7 +61,7 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
         onPress={() => handlePress(tab.key)}
         style={wide ? [styles.topTab, isProfile && styles.topProfile, active && !isProfile && styles.topTabOn] : styles.tab}
         accessibilityRole="tab"
-        accessibilityLabel={tab.label}
+        accessibilityLabel={t(tab.label)}
         accessibilityState={{ selected: active }}
       >
         {isProfile ? (

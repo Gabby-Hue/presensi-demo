@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, neoShadow, radius, spacing } from '../../theme';
 import { tap } from '../../services/feedbackService';
+import { t } from '../../i18n';
 
 interface ModalProps {
   visible: boolean;
@@ -36,7 +37,7 @@ export const Modal: React.FC<ModalProps> = ({ visible, onClose, title, children 
               }}
               style={styles.closeBtn}
               accessibilityRole="button"
-              accessibilityLabel="Tutup"
+              accessibilityLabel={t('Tutup')}
             >
               <Feather name="x" size={22} color={colors.ink} />
             </TouchableOpacity>

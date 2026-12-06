@@ -19,6 +19,7 @@ import { Modal } from '../ui/Modal';
 import { Text } from '../ui/Text';
 import { DayDetail } from './DayDetail';
 import { LeaveDetailModal, readableDates } from './LeaveDetailModal';
+import { t } from '../../i18n';
 
 interface Props {
   users: UserProfile[];
@@ -69,7 +70,7 @@ const GridRow = React.memo<{ row: Row; cell: number; onPick: (row: Row, i: numbe
           onPress={() => onPick(row, i)}
           style={[styles.cell, { minWidth: cell }]}
           accessibilityRole="button"
-          accessibilityLabel={`${row.user.fullName}, ${i + 1}, ${DAY_WORD[d.status] || 'belum berjalan'}`}
+          accessibilityLabel={t(`${row.user.fullName}, ${i + 1}, ${DAY_WORD[d.status] || 'belum berjalan'}`)}
         >
           <View style={[styles.mark, { backgroundColor: mark?.bg || colors.surfaceSoft }, d.status === 'menunggu' && { borderWidth: 1, borderColor: DAY_PALETTE.menunggu.border }]}>
             <Text style={[styles.letter, { color: mark?.text || colors.muted }]}>{mark?.letter || ''}</Text>
@@ -141,7 +142,7 @@ export const MonthGrid: React.FC<Props> = ({ users, offices, companyId, onSelect
     <Card title="Kehadiran sebulan" subtitle="Ketuk satu kotak untuk melihat foto, jam, dan lokasinya.">
       <View style={styles.top}>
         <View style={styles.monthNav}>
-          <TouchableOpacity onPress={() => move(-1)} style={styles.navBtn} accessibilityRole="button" accessibilityLabel="Bulan sebelumnya">
+          <TouchableOpacity onPress={() => move(-1)} style={styles.navBtn} accessibilityRole="button" accessibilityLabel={t('Bulan sebelumnya')}>
             <Feather name="chevron-left" size={20} color={colors.ink} />
           </TouchableOpacity>
           <Text style={styles.month}>{monthLabel(month)}</Text>
@@ -150,7 +151,7 @@ export const MonthGrid: React.FC<Props> = ({ users, offices, companyId, onSelect
             disabled={month >= today.slice(0, 7)}
             style={[styles.navBtn, month >= today.slice(0, 7) && { opacity: 0.35 }]}
             accessibilityRole="button"
-            accessibilityLabel="Bulan berikutnya"
+            accessibilityLabel={t('Bulan berikutnya')}
           >
             <Feather name="chevron-right" size={20} color={colors.ink} />
           </TouchableOpacity>
@@ -188,7 +189,7 @@ export const MonthGrid: React.FC<Props> = ({ users, offices, companyId, onSelect
                 <View style={wide ? styles.names : styles.namesNarrow}>
                   <View style={styles.headCell}><Text style={styles.groupName}>{g}</Text></View>
                   {list.map((r) => (
-                    <TouchableOpacity key={r.user.id} onPress={() => onSelectEmployee(r.user)} style={styles.nameCell} accessibilityRole="button" accessibilityLabel={'Lihat riwayat absen ' + r.user.fullName}>
+                    <TouchableOpacity key={r.user.id} onPress={() => onSelectEmployee(r.user)} style={styles.nameCell} accessibilityRole="button" accessibilityLabel={t('Lihat riwayat absen ' + r.user.fullName)}>
                       <Text style={styles.name} numberOfLines={2}>{r.user.fullName}</Text>
                     </TouchableOpacity>
                   ))}

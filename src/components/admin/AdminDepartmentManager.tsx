@@ -18,6 +18,7 @@ import { SelectDropdown } from '../ui/SelectDropdown';
 import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, radius, spacing, touch } from '../../theme';
 import { select, succeed, fail } from '../../services/feedbackService';
+import { t } from '../../i18n';
 
 interface AdminDepartmentManagerProps {
   currentAdmin: UserProfile;
@@ -338,7 +339,7 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
               accessibilityLabel="Cari departemen atau karyawan"
             />
             {deptQuery ? (
-              <TouchableOpacity onPress={() => setDeptQuery('')} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Hapus pencarian">
+              <TouchableOpacity onPress={() => setDeptQuery('')} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel={t('Hapus pencarian')}>
                 <Feather name="x" size={18} color={colors.muted} />
               </TouchableOpacity>
             ) : null}
@@ -371,7 +372,7 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
                       }}
                       accessibilityRole="button"
                       accessibilityState={{ expanded: isOpen }}
-                      accessibilityLabel={'Lihat anggota ' + dept.name}
+                      accessibilityLabel={t('Lihat anggota ' + dept.name)}
                     >
                       <View style={styles.nameRow}>
                         <Text style={styles.deptName}>{dept.name}</Text>
@@ -382,7 +383,7 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
 
                     <View style={styles.links}>
                       {hasEmployees && (
-                        <TouchableOpacity style={styles.link} onPress={() => openReassign(dept)} accessibilityRole="button" accessibilityLabel={'Pindahkan karyawan ' + dept.name}>
+                        <TouchableOpacity style={styles.link} onPress={() => openReassign(dept)} accessibilityRole="button" accessibilityLabel={t('Pindahkan karyawan ' + dept.name)}>
                           <Text style={styles.linkText}>Pindahkan karyawan</Text>
                         </TouchableOpacity>
                       )}

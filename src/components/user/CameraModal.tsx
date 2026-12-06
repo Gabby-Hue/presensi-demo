@@ -17,6 +17,7 @@ import { Feather } from '@expo/vector-icons';
 import { colors, fontFamily, fontSize, radius, spacing } from '../../theme';
 import { clockWIB } from '../../utils/rail';
 import { tap } from '../../services/feedbackService';
+import { t } from '../../i18n';
 
 /** Isi stempel di bawah foto. */
 export interface PhotoStamp {
@@ -348,7 +349,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
     <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={handleCloseModal}>
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={handleCloseModal} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel="Tutup kamera">
+          <TouchableOpacity onPress={handleCloseModal} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel={t('Tutup kamera')}>
             <Feather name="x" size={24} color={colors.ink} />
           </TouchableOpacity>
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -406,7 +407,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
                 disabled={capturing}
                 style={styles.snapBtn}
                 accessibilityRole="button"
-                accessibilityLabel="Ambil foto"
+                accessibilityLabel={t('Ambil foto')}
               >
                 <View style={styles.snapInner} />
               </TouchableOpacity>

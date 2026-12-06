@@ -21,6 +21,7 @@ import {
   markAllRead,
   onNewNotification,
 } from '../../services/notificationService';
+import { t } from '../../i18n';
 
 interface Props {
   userId: string;
@@ -115,7 +116,7 @@ export const NotificationBell: React.FC<Props> = ({ userId, color = colors.ink }
         style={styles.bellBtn}
         hitSlop={8}
         accessibilityRole="button"
-        accessibilityLabel={unread ? 'Notifikasi, ' + unread + ' belum dibaca' : 'Notifikasi'}
+        accessibilityLabel={t(unread ? 'Notifikasi, ' + unread + ' belum dibaca' : 'Notifikasi')}
       >
         <Feather name="bell" size={20} color={color} />
         {unread > 0 && (

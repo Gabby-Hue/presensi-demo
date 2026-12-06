@@ -9,6 +9,9 @@ import { AttendanceService } from '../../services/attendanceService';
 import { UserProfile } from '../../types/attendance';
 import { Button } from '../ui/Button';
 import { colors, fontSize, radius, spacing, touch } from '../../theme';
+import { LANGS, setLang, useLang } from '../../i18n';
+import { Choices } from '../ui/Chart';
+import { Flag } from '../ui/Flag';
 import { zoneName } from '../../utils/rail';
 import { isSupabaseConfigured } from '../../lib/supabase';
 
@@ -23,6 +26,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [now, setNow] = useState(new Date());
   const zone = zoneName();
+  const lang = useLang();
   const isWide = useWindowDimensions().width >= 900;
 
   useEffect(() => {
@@ -117,9 +121,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
               onSubmitEditing={handleLogin}
             />
 
-            <Button title="Masuk" loading={loading} onPress={handleLogin} style={styles.submit} />
+            <Button title={lang === 'en' ? 'Log in' : 'Masuk'} loading={loading} onPress={handleLogin} style={styles.submit} />
 
             <Text style={styles.help}>Lupa kata sandi atau belum punya akun? Hubungi admin kantor Anda.</Text>
+            <View style={styles.lang}>
+              <Choices label="Bahasa" options={LANGS.map((l) => ({ ...l, icon: <Flag lang={l.value} /> }))} value={lang} onChange={setLang} />
+            </View>
           </View>
         </View>
       </ScrollView>
@@ -168,5 +175,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   submit: { marginTop: spacing.xl },
+  lang: { marginTop: spacing.xl, flexDirection: 'row', justifyContent: 'center' },
   help: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted, marginTop: spacing.lg },
 });

@@ -11,6 +11,7 @@ import { select } from '../../services/feedbackService';
 import { todayWIB } from '../../utils/dates';
 import { monthLabel } from '../../utils/payroll';
 import { Period, addMonths, inPeriod, monthPeriod, periodLabel, periodPresets, samePeriod, shortDate, weekdayOf } from '../../utils/period';
+import { t } from '../../i18n';
 
 const DAYS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'] // urutan sama dengan kalender presensi;
 
@@ -79,11 +80,11 @@ export const PeriodPicker: React.FC<{ value: Period; onChange: (p: Period) => vo
             </View>
 
             <View style={styles.nav}>
-              <TouchableOpacity style={styles.navBtn} onPress={() => moveMonth(-1)} accessibilityRole="button" accessibilityLabel="Bulan sebelumnya">
+              <TouchableOpacity style={styles.navBtn} onPress={() => moveMonth(-1)} accessibilityRole="button" accessibilityLabel={t('Bulan sebelumnya')}>
                 <Feather name="chevron-left" size={18} color={colors.ink} />
               </TouchableOpacity>
               <Text style={styles.month} accessibilityLiveRegion="polite">{monthLabel(ym)}</Text>
-              <TouchableOpacity style={styles.navBtn} onPress={() => moveMonth(1)} accessibilityRole="button" accessibilityLabel="Bulan berikutnya">
+              <TouchableOpacity style={styles.navBtn} onPress={() => moveMonth(1)} accessibilityRole="button" accessibilityLabel={t('Bulan berikutnya')}>
                 <Feather name="chevron-right" size={18} color={colors.ink} />
               </TouchableOpacity>
             </View>
@@ -99,7 +100,7 @@ export const PeriodPicker: React.FC<{ value: Period; onChange: (p: Period) => vo
                     key={d}
                     onPress={() => tapDay(d)}
                     accessibilityRole="button"
-                    accessibilityLabel={shortDate(d)}
+                    accessibilityLabel={t(shortDate(d))}
                     accessibilityState={{ selected: inside }}
                     style={[
                       styles.cell,

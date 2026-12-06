@@ -38,6 +38,7 @@ import { Card } from '../ui/Card';
 import { Modal } from '../ui/Modal';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { CameraModal } from './CameraModal';
+import { t } from '../../i18n';
 
 interface UserActivitiesScreenProps {
   user: UserProfile;
@@ -356,7 +357,7 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
           <TouchableOpacity
             style={styles.stepDayBtn}
             accessibilityRole="button"
-            accessibilityLabel="Hari sebelumnya"
+            accessibilityLabel={t('Hari sebelumnya')}
             onPress={() => {
               void select();
               setSelectedDate((d) => addDaysToDate(d, -1));
@@ -382,7 +383,7 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
           <TouchableOpacity
             style={styles.stepDayBtn}
             accessibilityRole="button"
-            accessibilityLabel="Hari berikutnya"
+            accessibilityLabel={t('Hari berikutnya')}
             onPress={() => {
               void select();
               setSelectedDate((d) => addDaysToDate(d, 1));
@@ -402,7 +403,7 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
                 activeOpacity={0.7}
                 accessibilityRole="button"
                 accessibilityState={{ selected: item.isSelected }}
-                accessibilityLabel={`${formatDisplayDate(item.dateStr)}, ${formatHours(item.hours)} jam tercatat`}
+                accessibilityLabel={t(`${formatDisplayDate(item.dateStr)}, ${formatHours(item.hours)} jam tercatat`)}
                 onPress={() => {
                   void select();
                   setSelectedDate(item.dateStr);
@@ -468,7 +469,7 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
                       activeOpacity={0.85}
                       onPress={() => setPreviewPhotoUrl(item.photoUrl || null)}
                       accessibilityRole="button"
-                      accessibilityLabel="Lihat foto kegiatan"
+                      accessibilityLabel={t('Lihat foto kegiatan')}
                       style={{ alignSelf: 'flex-start' }}
                     >
                       <Image source={{ uri: item.photoUrl }} style={styles.entryPhoto} />

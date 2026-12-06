@@ -60,6 +60,7 @@ import { duration } from '../../utils/monthDays';
 import { printAttendanceSlip } from '../../services/printService';
 import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, neoShadow, radius, spacing } from '../../theme';
+import { t } from '../../i18n';
 
 interface AttendanceHubProps {
   user: UserProfile;
@@ -1101,7 +1102,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
           locked && { backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceSoft },
         ]}
         accessibilityRole="button"
-        accessibilityLabel={`Absen ${kind}${note ? ', ' + note : ''}`}
+        accessibilityLabel={t(`Absen ${kind}${note ? ', ' + note : ''}`)}
       >
         <Feather
           name={record ? 'check' : locked ? 'lock' : kind === 'masuk' ? 'log-in' : 'log-out'}
@@ -1243,7 +1244,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
             {locationText}
           </Text>
         </View>
-        <TouchableOpacity onPress={fetchLocation} style={styles.sectionAction} accessibilityRole="button" accessibilityLabel="Perbarui lokasi">
+        <TouchableOpacity onPress={fetchLocation} style={styles.sectionAction} accessibilityRole="button" accessibilityLabel={t('Perbarui lokasi')}>
           <Text style={styles.linkText}>Perbarui</Text>
         </TouchableOpacity>
       </View>
@@ -1294,7 +1295,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
       {toastVisible && (
         <Animated.View style={[styles.toast, neoShadow.lg, { transform: [{ translateY: toastSlide }] }]}>
           <Text style={styles.toastText}>Anda belum absen hari ini.</Text>
-          <TouchableOpacity onPress={dismissToast} hitSlop={12} accessibilityRole="button" accessibilityLabel="Tutup pengingat">
+          <TouchableOpacity onPress={dismissToast} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('Tutup pengingat')}>
             <Feather name="x" size={20} color={colors.ink} />
           </TouchableOpacity>
         </Animated.View>
@@ -1658,7 +1659,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
                 onPress={() => setShowProfileDrawer(false)}
                 style={styles.drawerCloseBtn}
                 accessibilityRole="button"
-                accessibilityLabel="Tutup profil"
+                accessibilityLabel={t('Tutup profil')}
               >
                 <Feather name="x" size={22} color={colors.ink} />
               </TouchableOpacity>
@@ -1729,7 +1730,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
       <Modal visible={!!receipt} onClose={closeReceipt} title={`Absen ${receipt?.session || ''} tersimpan`}>
         {receipt && (
           <View>
-            <Image source={{ uri: receipt.photo }} style={styles.receiptPhoto} resizeMode="contain" accessibilityLabel="Foto absen Anda" />
+            <Image source={{ uri: receipt.photo }} style={styles.receiptPhoto} resizeMode="contain" accessibilityLabel={t('Foto absen Anda')} />
             {receiptLog ? (
               <View style={styles.facts}>
                 {(
@@ -1801,7 +1802,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
                   source={{ uri: resolveMediaUrl(selectedLog.photoUrl) || selectedLog.photoUrl }}
                   style={styles.fullPhoto}
                   resizeMode="contain"
-                  accessibilityLabel="Foto bukti presensi"
+                  accessibilityLabel={t('Foto bukti presensi')}
                 />
                 {resolveMediaUrl(selectedLog.photoUrl) ? (
                   <TouchableOpacity
@@ -1819,7 +1820,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
             {selectedLog.documentUrl ? (
               <View style={{ marginBottom: spacing.md }}>
                 {/\.(png|jpe?g|webp|gif)(\?|#|$)/i.test(selectedLog.documentUrl) ? (
-                  <Image source={{ uri: selectedLog.documentUrl }} style={styles.fullPhoto} resizeMode="contain" accessibilityLabel="Surat izin atau sakit" />
+                  <Image source={{ uri: selectedLog.documentUrl }} style={styles.fullPhoto} resizeMode="contain" accessibilityLabel={t('Surat izin atau sakit')} />
                 ) : (
                   <Button
                     variant="outline"
