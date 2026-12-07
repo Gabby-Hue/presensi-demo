@@ -108,10 +108,10 @@ export async function getCurrentLocation(): Promise<{
     };
   } catch (err: any) {
     if (cachedLastCoords) {
-      // Gunakan posisi cache terakhir jika timeout daripada melempar ke Jakarta
+      // Posisi cache bisa berjam-jam lalu (mis. masih di rumah): tampilkan, tapi tandai belum terbaru agar tidak dipakai absen di kantor
       return {
         coords: cachedLastCoords,
-        errorMsg: null,
+        errorMsg: 'Lokasi terbaru belum didapat, yang tampil posisi terakhir. Tekan Perbarui di dekat jendela atau tempat terbuka.',
       };
     }
 

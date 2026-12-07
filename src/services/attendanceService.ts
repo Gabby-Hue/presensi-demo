@@ -495,6 +495,15 @@ export class AttendanceService {
     }
   }
 
+  /** Khusus superadmin (dijaga trigger guard_profile_fields): pindah PT. Shift lama milik PT asal, jadi dilepas. */
+  static async moveEmployeeToCompany(id: string, companyId: string, department: string): Promise<{ success: boolean; message: string }> {
+    const { error } = await supabase
+      .from('profiles')
+      .update({ company_id: companyId, department: department.trim() || 'General', shift_id: null, shift_schedule: null })
+      .eq('id', id);
+    return error ? { success: false, message: error.message } : { success: true, message: 'Karyawan dipindahkan.' };
+  }
+
   static async deleteEmployeeAccount(id: string): Promise<{ success: boolean; message: string }> {
     try {
       const { error } = await supabase.from('profiles').delete().eq('id', id);

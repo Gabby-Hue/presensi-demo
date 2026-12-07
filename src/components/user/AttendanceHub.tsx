@@ -160,6 +160,8 @@ const ApprovalStatusText: React.FC<{ item: AttendanceRecord }> = ({ item }) =>
     <Badge type="menunggu" label="Menunggu" />
   );
 
+const LOC_MAX_AGE = 2 * 60e3;
+
 export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   user,
   officeSettings,
@@ -245,6 +247,8 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [locError, setLocError] = useState<string | null>(null);
   const [gpsStale, setGpsStale] = useState(false);
+  // Kapan lokasi terakhir dibaca; posisi lama tidak dipakai untuk absen di kantor
+  const locAt = useRef(0);
 
   // Modern Dynamic In-App Dialog (Menggantikan Alert.alert jelek & dialog kaku)
   const [dialogConfig, setDialogConfig] = useState<{
@@ -296,7 +300,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
 
   const [showProfileDrawer, setShowProfileDrawer] = useState(false);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
-  const leaderRows = useLeaderboard(user, officeList);
+  const { rows: leaderRows, history: leaderHistory, boards: leaderBoards } = useLeaderboard(user, officeList);
   const myRank = leaderRows?.find((r) => r.user.id === user.id)?.rank;
   const [showLogoutDialog, setShowLogoutDialog] = useState(false);
   const [leaveCategoryFilter, setLeaveCategoryFilter] = useState<'izin' | 'sakit' | 'lembur' | 'telat'>('izin');
@@ -372,6 +376,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     setLocError(null);
     setGpsStale(false);
     const { coords, errorMsg } = await getCurrentLocation();
+    if (!errorMsg) locAt.current = Date.now();
     setCurrentCoords(coords);
 
     if (errorMsg) {
@@ -570,8 +575,22 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   });
 
   // Masuk di hari libur = lembur, tidak punya batas telat
-  const lateOf = (r: AttendanceRecord) =>
-    isOffDay(r.date) ? 0 : lateMinutes(r.clockInTime, r.date, scheduleFor(schedUser, r.date, companyShifts, nearestOffice || undefined));
+  const lateOf = (r: AttendanceRecord) => {
+    // Putusan saat absen tersimpan di keterangan: "Terlambat (> 08:10 WIB)". Itu yang dipegang, bukan hitung ulang dari GPS sekarang.
+    const saved = r.reason?.match(/Terlambat[^>]*>s*(d{1,2}):(d{2})/);
+    if (saved && r.clockInTime) {
+      const deadline = Date.parse(`${r.date.slice(0, 10)}T${saved[1].padStart(2, '0')}:${saved[2]}:00+07:00`);
+      return Math.max(1, Math.floor((Date.parse(r.clockInTime) - deadline) / 60e3));
+    }
+    return isOffDay(r.date)
+      ? 0
+      : lateMinutes(
+          r.clockInTime,
+          r.date,
+          // Pakai kantor tempat absen tercatat; kantor terdekat menunggu GPS, tanpa kantor batas telat jatuh ke default 10:00
+          scheduleFor(schedUser, r.date, companyShifts, officeList.find((o) => o.officeName === r.officeName) || nearestOffice || officeList[0])
+        );
+  };
 
   const onTimeCount = monthAllRecords.filter((r) => {
     if (r.sessionType !== 'masuk') return false;
@@ -784,6 +803,17 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
             : 'Posisi Anda belum didapat. Pastikan GPS menyala dan sinyalnya tidak terhalang, lalu tekan Perbarui.',
           icon: 'map-pin',
           variant: 'danger',
+          confirmText: 'Perbarui lokasi',
+          onConfirm: fetchLocation,
+        });
+        return;
+      }
+      if (Date.now() - locAt.current > LOC_MAX_AGE) {
+        openAppDialog({
+          title: 'Perbarui lokasi dulu',
+          message: 'Lokasi terakhir dibaca lebih dari 2 menit lalu, mungkin bukan posisi Anda sekarang. Perbarui supaya jaraknya ke kantor akurat.',
+          icon: 'map-pin',
+          variant: 'primary',
           confirmText: 'Perbarui lokasi',
           onConfirm: fetchLocation,
         });
@@ -1062,7 +1092,12 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     ? `${formatDistance(currentDistance!)} dari ${nearestOffice?.officeName || 'kantor'}, bisa absen di kantor`
     : `${formatDistance(currentDistance!)} dari ${nearestOffice?.officeName || 'kantor'}, di luar jarak absen`;
 
-  const statusText = todayMasuk && todayPulang
+  // Menit telat absen masuk hari ini (0 = tepat waktu / lembur)
+  const todayLate = todayMasuk?.clockInTime ? lateOf(todayMasuk) : 0;
+  const lateLabel = todayLate >= 60 ? `${Math.floor(todayLate / 60)} jam ${todayLate % 60} menit` : `${todayLate} menit`;
+  const statusText = todayMasuk && todayLate > 0 && !todayPulang
+    ? `Anda telat ${lateLabel} hari ini.`
+    : todayMasuk && todayPulang
     ? 'Presensi hari ini sudah lengkap.'
     : todayPulang
     ? 'Absen pulang sudah tercatat.'
@@ -1083,6 +1118,8 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     const locked = !record && (kind === 'masuk' ? tooEarlyNow : !isClockOutUnlocked || (!todayMasuk && !isHalfDaySiang));
     const ready = !record && !locked;
     const ink = ready ? (kind === 'masuk' ? colors.surface : colors.ink) : record ? colors.ink : colors.muted;
+    const late = kind === 'masuk' && !!record && todayLate > 0;
+    const mark = late ? colors.dangerInk : colors.successInk;
     const note = record
       ? 'Tercatat'
       : locked
@@ -1100,18 +1137,19 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
           styles.stamp,
           ready && { backgroundColor: kind === 'masuk' ? colors.successInk : colors.pulang, borderColor: kind === 'masuk' ? colors.successInk : colors.pulang, minHeight: 72 },
           locked && { backgroundColor: colors.surfaceSoft, borderColor: colors.surfaceSoft },
+          late && { backgroundColor: colors.dangerSoft, borderColor: colors.izinBorder },
         ]}
         accessibilityRole="button"
         accessibilityLabel={t(`Absen ${kind}${note ? ', ' + note : ''}`)}
       >
         <Feather
-          name={record ? 'check' : locked ? 'lock' : kind === 'masuk' ? 'log-in' : 'log-out'}
+          name={late ? 'alert-circle' : record ? 'check' : locked ? 'lock' : kind === 'masuk' ? 'log-in' : 'log-out'}
           size={22}
-          color={record ? colors.successInk : ink}
+          color={record ? mark : ink}
         />
         <Text style={[styles.stampLabel, { color: ink }]}>Absen {kind}</Text>
-        <Text style={[styles.stampNote, { color: record ? colors.successInk : ink }, !!record && styles.stampTime]}>
-          {record ? formatLogTime(record.clockInTime) : note}
+        <Text style={[styles.stampNote, { color: record ? mark : ink }, !!record && styles.stampTime]}>
+          {record ? formatLogTime(record.clockInTime) + (late ? `, telat ${lateLabel}` : '') : note}
         </Text>
       </TouchableOpacity>
     );
@@ -1122,7 +1160,16 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
       <PushPrompt userId={user.id} />
 
       {/* 2. Absen */}
-      <Text style={styles.status} accessibilityRole="header">{statusText}</Text>
+      <Text style={[styles.status, todayLate > 0 && !todayPulang && { color: colors.dangerInk }]} accessibilityRole="header">{statusText}</Text>
+      {todayLate > 0 && (
+        <Text style={[styles.statusSub, { color: colors.dangerInk }]}>
+          {lateCount <= 1
+            ? `Ini telat pertama Anda bulan ini. Datang sebelum ${lateDeadStr} besok untuk mendapat 3 poin penuh.`
+            : lateCount === 2
+            ? `Ini telat kedua Anda bulan ini. Hadir tepat waktu besok agar posisi peringkat tetap terjaga.`
+            : `Anda sudah ${lateCount} kali telat bulan ini. Hari telat hanya bernilai 1 poin, sedangkan tepat waktu 3 poin. Mari mulai besok dengan datang sebelum ${lateDeadStr}.`}
+        </Text>
+      )}
       {lastSavedAt && (todayMasuk || todayPulang) ? (
         <Text style={styles.statusSub}>Tersimpan di server pukul {formatLogTime(lastSavedAt)}.</Text>
       ) : null}
@@ -1642,6 +1689,8 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
         onClose={() => setShowLeaderboard(false)}
         user={user}
         rows={leaderRows}
+        history={leaderHistory}
+        boards={leaderBoards}
       />
 
       {/* 3/4 Height Profile Bottom Sheet with Darkened Backdrop */}

@@ -13,6 +13,8 @@ import { todayWIB } from '../../utils/dates';
 import { deptName } from '../../utils/staff';
 import { swapOverrides } from '../../utils/shifts';
 import { DayPoint, Insights, buildInsights, foldParts, monthStart, sumByMonth } from '../../utils/insights';
+import { Avatar } from '../ui/Avatar';
+import { Podium } from '../user/Leaderboard';
 import { DAY_PALETTE } from '../user/MonthAttendanceCalendar';
 import { readableDates } from './LeaveDetailModal';
 
@@ -30,6 +32,20 @@ type Counts = Omit<DayPoint, 'date'>;
 type GroupData = { staff: UserProfile[]; data: Insights };
 
 const MONTHS = 6;
+// Riwayat karyawan terbaik 12 bulan, evaluasi 3 bulan
+const HISTORY = 12;
+const EVAL_RANGES = [
+  { value: 1, label: 'Bulan ini' },
+  { value: 3, label: '3 bulan' },
+  { value: 6, label: '6 bulan' },
+];
+// Batas masuk daftar evaluasi: yang sesekali telat tidak ikut
+const MIN_ALPHA = 2;
+const MIN_TELAT = 3;
+// Emas, perak, perunggu untuk juara 1-3
+const MEDAL = ['#FDF3C4', '#EEF0F3', '#F6E2D0'];
+const MEDAL_RING = ['#E0B526', '#A7AFBA', '#C27C46'];
+const dayBefore = (d: string) => new Date(Date.parse(d + 'T00:00:00Z') - 86400e3).toISOString().slice(0, 10);
 const RANGES = [7, 14, 30].map((n) => ({ value: n, label: `${n} hari` }));
 const SHAPES = [
   { value: 'bar', label: 'Batang' },
@@ -64,6 +80,8 @@ export const AdminInsights: React.FC<Props> = ({ currentAdmin, users, offices, c
   const [measure, setMeasure] = useState<Measure>('rate');
   const [pt, setPt] = useState('');
   const [month, setMonth] = useState('');
+  const [bestMonth, setBestMonth] = useState(0);
+  const [evalRange, setEvalRange] = useState(3);
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [shifts, setShifts] = useState<WorkShift[]>([]);
   const [swaps, setSwaps] = useState<ShiftSwap[]>([]);
@@ -77,9 +95,9 @@ export const AdminInsights: React.FC<Props> = ({ currentAdmin, users, offices, c
     setLoading(true);
     Promise.all([
       // Mundur sebulan lagi: izin panjang bisa dimulai sebelum rentang grafik
-      AttendanceService.getAllAttendances({ startDate: monthStart(today, MONTHS), companyId, strict: true }),
+      AttendanceService.getAllAttendances({ startDate: monthStart(today, HISTORY + 1), companyId, strict: true }),
       AttendanceService.getShifts(companyId).catch(() => [] as WorkShift[]),
-      AttendanceService.getShiftSwaps({ companyId, status: ['approved'], fromDate: firstMonth }).catch(() => [] as ShiftSwap[]),
+      AttendanceService.getShiftSwaps({ companyId, status: ['approved'], fromDate: monthStart(today, HISTORY) }).catch(() => [] as ShiftSwap[]),
     ])
       .then(([recs, sh, sw]) => {
         setRecords(recs);
@@ -100,7 +118,40 @@ export const AdminInsights: React.FC<Props> = ({ currentAdmin, users, offices, c
   const build = (list: UserProfile[], start: string) => buildInsights(list, records, shifts, offices, start, today);
 
   const data = useMemo(() => build(people, from), [people, records, shifts, offices, from, today]);
-  const best = useMemo(() => build(people, today.slice(0, 8) + '01').leaderboard.slice(0, 10), [people, records, shifts, offices, today]);
+  // Bulan ke-k ke belakang: [awal, akhir]; bulan ini berakhir hari ini
+  const monthRange = (k: number) => [monthStart(today, k), k === 0 ? today : dayBefore(monthStart(today, k - 1))] as const;
+  const best = useMemo(() => {
+    const [a, b] = monthRange(bestMonth);
+    return buildInsights(people, records, shifts, offices, a, b).leaderboard.slice(0, 10);
+  }, [people, records, shifts, offices, today, bestMonth]);
+  // Juara tiap bulan, 12 bulan ke belakang
+  const champions = useMemo(
+    () =>
+      Array.from({ length: HISTORY }, (_, i) => {
+        const [a, b] = monthRange(i + 1);
+        return { month: a.slice(0, 7), row: buildInsights(people, records, shifts, offices, a, b).leaderboard[0] };
+      }).filter((x) => x.row),
+    [people, records, shifts, offices, today]
+  );
+  // Evaluasi: total telat dan alpa dalam rentang; tren = bulan ini vs bulan lalu per hari
+  const evaluation = useMemo(() => {
+    const from = monthStart(today, evalRange - 1);
+    const [pa, pb] = monthRange(1);
+    const [ca] = monthRange(0);
+    const perDay = (t: { alpha: number; telat: number }, a: string, b: string) =>
+      (t.alpha * 5 + t.telat) / ((Date.parse(b) - Date.parse(a)) / 86400e3 + 1);
+    return people
+      .map((u) => {
+        const t = buildInsights([u], records, shifts, offices, from, today).totals;
+        const prev = perDay(buildInsights([u], records, shifts, offices, pa, pb).totals, pa, pb);
+        const now = perDay(buildInsights([u], records, shifts, offices, ca, today).totals, ca, today);
+        const trend = now > prev ? 'worse' : now < prev ? 'better' : 'same';
+        return { user: u, telat: t.telat, alpha: t.alpha, bad: t.alpha * 5 + t.telat, trend };
+      })
+      .filter((x) => x.alpha >= MIN_ALPHA || x.telat >= MIN_TELAT)
+      .sort((a, b) => b.bad - a.bad)
+      .slice(0, 10);
+  }, [people, records, shifts, offices, today, evalRange]);
   const months = useMemo(
     () => (group === 'month' ? sumByMonth(build(people, firstMonth).days) : []),
     [group, people, records, shifts, offices, firstMonth, today]
@@ -254,13 +305,28 @@ export const AdminInsights: React.FC<Props> = ({ currentAdmin, users, offices, c
         <View style={styles.columns}>
           <Card
             style={styles.column}
-            title="Karyawan terbaik bulan ini"
+            title="Karyawan terbaik"
             subtitle="Tepat waktu menambah 3 poin, telat menambah 1 poin, alpa mengurangi 5 poin. Izin dan sakit tidak mengurangi."
           >
+            <View style={styles.monthPick}>
+              <SelectDropdown
+                options={Array.from({ length: HISTORY + 1 }, (_, k) => ({
+                  value: String(k),
+                  label: k === 0 ? 'Bulan ini' : monthName(monthStart(today, k).slice(0, 7), true),
+                }))}
+                value={String(bestMonth)}
+                onChange={(v) => setBestMonth(Number(v))}
+                icon="calendar"
+                placeholder="Pilih bulan"
+                accessibilityLabel="Bulan karyawan terbaik"
+              />
+            </View>
             {best.length === 0 ? (
-              <Text style={styles.hint}>Belum ada kehadiran bulan ini.</Text>
+              <Text style={styles.hint}>Belum ada kehadiran di bulan ini.</Text>
             ) : (
-              best.map((x) => (
+              <>
+              <Podium top={best.slice(0, 3)} meId="" visible={true} />
+              {best.slice(3).map((x) => (
                 <PersonRow
                   key={x.user.id}
                   rank={x.rank}
@@ -269,12 +335,52 @@ export const AdminInsights: React.FC<Props> = ({ currentAdmin, users, offices, c
                   detail={`${x.tepat} tepat waktu, ${x.telat} telat, ${x.alpha} alpa`}
                   withCompany={isSuper}
                 />
+              ))}
+              </>
+            )}
+            <Text style={styles.section}>Riwayat juara 12 bulan</Text>
+            {champions.length === 0 ? (
+              <Text style={styles.hint}>Belum ada data bulan-bulan sebelumnya.</Text>
+            ) : (
+              champions.map(({ month: m, row }) => (
+                <View key={m} style={styles.person}>
+                  <Avatar name={row.user.fullName} url={row.user.avatarUrl} size={36} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.name} numberOfLines={1}>{row.user.fullName}</Text>
+                    <Text style={styles.detail}>{monthName(m, true)}</Text>
+                  </View>
+                  <Text style={styles.value}>{row.score} poin</Text>
+                </View>
               ))
             )}
           </Card>
-          <Card style={styles.column} title="Perlu perhatian" subtitle={`Dalam ${range} hari terakhir.`}>
-            <TopList title="Paling sering telat" items={data.topTelat} unit="kali" withCompany={isSuper} />
-            <TopList title="Paling sering alpa" items={data.topAlpha} unit="hari" withCompany={isSuper} />
+          <Card style={styles.column} title="Perlu evaluasi" subtitle={`Hanya yang alpa minimal ${MIN_ALPHA} hari atau telat minimal ${MIN_TELAT} kali.`}>
+            <Choices label="Rentang waktu" options={EVAL_RANGES} value={evalRange} onChange={setEvalRange} />
+            {evaluation.length === 0 ? (
+              <Text style={[styles.hint, { marginTop: spacing.md }]}>Tidak ada yang perlu dievaluasi di rentang ini.</Text>
+            ) : (
+              <View style={{ marginTop: spacing.md }}>
+                {evaluation.map((x) => {
+                  const problem = [x.alpha ? x.alpha + ' hari alpa' : '', x.telat ? x.telat + ' kali telat' : ''].filter(Boolean).join(', ');
+                  const fix = x.alpha * 5 >= x.telat ? 'Tanyakan alasan tidak masuk, ingatkan ajukan izin.' : 'Ingatkan jam masuk, cek shift atau jarak.';
+                  return (
+                    <View key={x.user.id} style={styles.person}>
+                      <Avatar name={x.user.fullName} url={x.user.avatarUrl} size={36} />
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={styles.name} numberOfLines={1}>{x.user.fullName}</Text>
+                        <Text style={styles.problem}>{problem}</Text>
+                        <Text style={styles.detail}>{fix}</Text>
+                      </View>
+                      {x.trend !== 'same' && (
+                        <Text style={[styles.trend, x.trend === 'worse' ? styles.worse : styles.better]}>
+                          {x.trend === 'worse' ? 'Memburuk' : 'Membaik'}
+                        </Text>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
           </Card>
         </View>
       )}
@@ -283,24 +389,16 @@ export const AdminInsights: React.FC<Props> = ({ currentAdmin, users, offices, c
 };
 
 const PersonRow: React.FC<{ rank: number; user: UserProfile; value: string; detail?: string; withCompany: boolean }> = ({ rank, user, value, detail, withCompany }) => (
-  <View style={styles.person}>
-    <Text style={styles.rank}>{rank}</Text>
+  <View style={[styles.person, rank <= 3 && { ...styles.medal, backgroundColor: MEDAL[rank - 1] }]}>
+    <Text style={[styles.rank, rank <= 3 && { color: MEDAL_RING[rank - 1], fontWeight: '800' }]}>{rank}</Text>
+    <View style={rank <= 3 ? { borderWidth: 2, borderColor: MEDAL_RING[rank - 1], borderRadius: 999, padding: 1 } : null}>
+      <Avatar name={user.fullName} url={user.avatarUrl} size={36} />
+    </View>
     <View style={{ flex: 1, minWidth: 0 }}>
       <Text style={styles.name} numberOfLines={1}>{user.fullName}</Text>
       <Text style={styles.detail}>{[withCompany ? user.companyName : null, deptOf(user), detail].filter(Boolean).join(', ')}</Text>
     </View>
     <Text style={styles.value}>{value}</Text>
-  </View>
-);
-
-const TopList: React.FC<{ title: string; items: Array<{ user: UserProfile; count: number }>; unit: string; withCompany: boolean }> = ({ title, items, unit, withCompany }) => (
-  <View style={{ marginBottom: spacing.lg }}>
-    <Text style={[styles.section, { marginTop: 0 }]}>{title}</Text>
-    {items.length === 0 ? (
-      <Text style={styles.hint}>Tidak ada di rentang ini.</Text>
-    ) : (
-      items.map((x, i) => <PersonRow key={x.user.id} rank={i + 1} user={x.user} value={x.count + ' ' + unit} withCompany={withCompany} />)
-    )}
   </View>
 );
 
@@ -319,5 +417,11 @@ const styles = StyleSheet.create({
   rank: { width: 22, fontSize: fontSize.sm, color: colors.muted, fontVariant: ['tabular-nums'] },
   name: { fontSize: fontSize.sm, fontWeight: '600', color: colors.ink },
   detail: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 21 },
+  monthPick: { marginBottom: spacing.sm, zIndex: 10 },
+  medal: { borderTopWidth: 0, borderRadius: 10, paddingHorizontal: spacing.sm, marginBottom: 4 },
+  problem: { fontSize: fontSize.sm, fontWeight: '600', color: colors.dangerInk },
+  trend: { fontSize: fontSize.xs, fontWeight: '600' },
+  worse: { color: colors.dangerInk },
+  better: { color: colors.successInk },
   value: { fontSize: fontSize.sm, fontWeight: '600', color: colors.ink, fontVariant: ['tabular-nums'] },
 });

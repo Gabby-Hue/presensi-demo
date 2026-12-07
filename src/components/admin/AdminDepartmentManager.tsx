@@ -31,6 +31,12 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
   users,
   onChanged,
 }) => {
+  const isSuper = currentAdmin.role === 'superadmin';
+  // Superadmin memilih PT yang dilihat; admin cabang selalu PT-nya sendiri
+  const [ptId, setPtId] = useState<string>(currentAdmin.companyId || '');
+  const [companies, setCompanies] = useState<{ id: string; name: string }[]>([]);
+  const [targetPt, setTargetPt] = useState<string>('');
+  const [targetDepts, setTargetDepts] = useState<DepartmentItem[]>([]);
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [newDeptName, setNewDeptName] = useState('');
@@ -68,14 +74,30 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
 
   const fetchDepartments = async () => {
     setLoading(true);
-    const list = await AttendanceService.getDepartmentItems(currentAdmin.companyId || undefined);
+    const list = await AttendanceService.getDepartmentItems(ptId || undefined);
     setDepartments(list);
     setLoading(false);
   };
 
   useEffect(() => {
     fetchDepartments();
-  }, [currentAdmin.companyId, users]);
+  }, [ptId, users]);
+
+  useEffect(() => {
+    if (isSuper) AttendanceService.getCompanies().then(setCompanies);
+  }, [isSuper]);
+
+  // Daftar departemen PT tujuan (hanya saat pindah ke PT lain)
+  useEffect(() => {
+    if (!reassignSource || !targetPt || targetPt === ptId) return setTargetDepts([]);
+    AttendanceService.getDepartmentItems(targetPt).then((list) => {
+      setTargetDepts(list);
+      setReassignTarget(list[0]?.name || '');
+    });
+  }, [targetPt, reassignSource]);
+
+  // users superadmin berisi semua PT, jadi saring ke PT yang sedang dilihat
+  const inPt = (u: UserProfile) => !isSuper || u.companyId === ptId;
 
   const handleAddDepartment = async () => {
     const trimmed = newDeptName.trim();
@@ -88,7 +110,7 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
       return;
     }
     setAdding(true);
-    const res = await AttendanceService.addDepartment(trimmed, currentAdmin.companyId || undefined);
+    const res = await AttendanceService.addDepartment(trimmed, ptId || undefined);
     setAdding(false);
     if (!res.success) {
       fail();
@@ -160,6 +182,7 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
     return users.filter(
       (u) =>
         u.role === 'employee' &&
+        inPt(u) &&
         u.department?.trim().toLowerCase() === reassignSource.name.trim().toLowerCase()
     );
   }, [reassignSource, users]);
@@ -167,12 +190,14 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
   const openReassign = (dept: DepartmentItem) => {
     select();
     setReassignSource(dept);
+    setTargetPt(ptId);
     const targets = departments.filter((d) => d.id !== dept.id);
     setReassignTarget(targets[0]?.name || '');
 
     const sourceStaff = users.filter(
       (u) =>
         u.role === 'employee' &&
+        inPt(u) &&
         u.department?.trim().toLowerCase() === dept.name.trim().toLowerCase()
     );
     // 1 karyawan: langsung tercentang. Lebih dari 1: admin memilih sendiri.
@@ -193,15 +218,18 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
       return;
     }
 
-    if (picked.length < sourceEmployees.length) {
+    const crossPt = isSuper && !!targetPt && targetPt !== ptId;
+    if (crossPt || picked.length < sourceEmployees.length) {
       setReassigning(true);
       const failed: string[] = [];
       for (const staff of picked) {
-        const res = await AttendanceService.updateEmployeeAccount({
-          id: String(staff.id),
-          fullName: staff.fullName,
-          department: reassignTarget,
-        });
+        const res = crossPt
+          ? await AttendanceService.moveEmployeeToCompany(String(staff.id), targetPt, reassignTarget)
+          : await AttendanceService.updateEmployeeAccount({
+              id: String(staff.id),
+              fullName: staff.fullName,
+              department: reassignTarget,
+            });
         if (!res.success) failed.push(staff.fullName);
       }
       setReassigning(false);
@@ -212,7 +240,10 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
       setFeedbackDialog({
         title: failed.length ? 'Sebagian gagal dipindahkan' : 'Karyawan sudah dipindahkan',
         message:
-          (moved ? moved + ' karyawan dipindahkan ke departemen "' + reassignTarget + '".' : '') +
+          (moved
+            ? moved + ' karyawan dipindahkan ke departemen "' + reassignTarget + '"' +
+              (crossPt ? ' di ' + (companies.find((c) => c.id === targetPt)?.name || 'PT lain') + '. Shift mereka dilepas, atur lagi di PT baru.' : '.')
+            : '') +
           (failed.length ? ' Gagal: ' + failed.join(', ') + '.' : ''),
         variant: failed.length ? 'danger' : 'primary',
       });
@@ -225,7 +256,7 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
     const res = await AttendanceService.reassignDepartment(
       reassignSource.name,
       reassignTarget,
-      currentAdmin.companyId || undefined
+      ptId || undefined
     );
     setReassigning(false);
     if (!res.success) {
@@ -285,9 +316,11 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
     onChanged();
   };
 
-  const otherDepartmentsForReassign = reassignSource
-    ? departments.filter((d) => d.id !== reassignSource.id)
-    : [];
+  const otherDepartmentsForReassign = !reassignSource
+    ? []
+    : isSuper && targetPt && targetPt !== ptId
+      ? targetDepts
+      : departments.filter((d) => d.id !== reassignSource.id);
 
   const otherDepartmentsForDelete = deletingDept
     ? departments.filter((d) => d.id !== deletingDept.id)
@@ -297,6 +330,22 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
 
   return (
     <View>
+      {isSuper && companies.length > 0 && (
+        <View style={styles.ptPick}>
+          <Text style={styles.label}>PT</Text>
+          <SelectDropdown
+            options={companies.map((c) => ({ value: c.id, label: c.name }))}
+            value={ptId}
+            onChange={(v) => {
+              setPtId(v);
+              setOpenDeptId(null);
+            }}
+            icon="briefcase"
+            placeholder="Pilih PT"
+            accessibilityLabel="PT yang dilihat"
+          />
+        </View>
+      )}
       <Card
         title={loading ? 'Memuat...' : departments.length === 0 ? 'Belum ada departemen' : `${departments.length} departemen`}
         action={addFormOpen ? undefined : <Button title="Tambah departemen" icon="plus" fullWidth={false} onPress={() => setShowAdd(true)} />}
@@ -347,7 +396,7 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
           {(() => {
             const q = deptQuery.trim().toLowerCase();
             const membersOf = (name: string) =>
-              users.filter((u) => u.role === 'employee' && (u.department || '').trim().toLowerCase() === name.trim().toLowerCase());
+              users.filter((u) => u.role === 'employee' && inPt(u) && (u.department || '').trim().toLowerCase() === name.trim().toLowerCase());
             const list = q
               ? departments.filter(
                   (d) => d.name.toLowerCase().includes(q) || membersOf(d.name).some((u) => u.fullName.toLowerCase().includes(q))
@@ -507,7 +556,23 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
         )}
 
         {/* 2. Tujuan */}
-        <Text style={[styles.label, styles.labelNext]}>Pindahkan ke</Text>
+        {isSuper && companies.length > 1 && (
+          <>
+            <Text style={[styles.label, styles.labelNext]}>PT tujuan</Text>
+            <SelectDropdown
+              options={companies.map((c) => ({ value: c.id, label: c.id === ptId ? c.name + ' (sekarang)' : c.name }))}
+              value={targetPt}
+              onChange={(v) => {
+                setTargetPt(v);
+                if (v === ptId) setReassignTarget(departments.filter((d) => d.id !== reassignSource?.id)[0]?.name || '');
+              }}
+              icon="home"
+              placeholder="Pilih PT tujuan"
+              accessibilityLabel="PT tujuan"
+            />
+          </>
+        )}
+        <Text style={[styles.label, styles.labelNext]}>{isSuper && targetPt !== ptId ? 'Departemen di PT tujuan' : 'Pindahkan ke'}</Text>
         {otherDepartmentsForReassign.length === 0 ? (
           <Text style={styles.muted}>Belum ada departemen lain. Tambahkan departemen tujuan dulu.</Text>
         ) : (
@@ -649,6 +714,7 @@ const styles = StyleSheet.create({
     minHeight: touch.inputMinHeight, borderWidth: 1, borderColor: colors.muted, borderRadius: radius.md,
     paddingHorizontal: spacing.md, fontSize: fontSize.sm, color: colors.ink, backgroundColor: colors.surface,
   },
+  ptPick: { marginBottom: spacing.md },
   addForm: { marginBottom: spacing.xxl },
   addRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   addInput: { flexGrow: 1, flexShrink: 1, flexBasis: 240, minWidth: 0 },
