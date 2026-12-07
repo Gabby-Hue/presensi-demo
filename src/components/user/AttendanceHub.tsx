@@ -577,7 +577,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   // Masuk di hari libur = lembur, tidak punya batas telat
   const lateOf = (r: AttendanceRecord) => {
     // Putusan saat absen tersimpan di keterangan: "Terlambat (> 08:10 WIB)". Itu yang dipegang, bukan hitung ulang dari GPS sekarang.
-    const saved = r.reason?.match(/Terlambat[^>]*>s*(d{1,2}):(d{2})/);
+    const saved = r.reason?.match(/Terlambat[^>]*>\s*(\d{1,2}):(\d{2})/);
     if (saved && r.clockInTime) {
       const deadline = Date.parse(`${r.date.slice(0, 10)}T${saved[1].padStart(2, '0')}:${saved[2]}:00+07:00`);
       return Math.max(1, Math.floor((Date.parse(r.clockInTime) - deadline) / 60e3));
