@@ -12,6 +12,9 @@ import {
   WorkShift,
   ShiftSwap,
   ShiftSwapStatus,
+  Company,
+  Plan,
+  PlanUsage,
 } from '../types/attendance';
 import { getDeviceInfo } from './deviceService';
 import { todayWIB } from '../utils/dates';
@@ -51,6 +54,7 @@ function mapUser(u: any): UserProfile {
     department: u.department || 'None',
     companyId: u.company_id != null ? String(u.company_id) : (u.companyId != null ? String(u.companyId) : null),
     companyName: u.companies?.name || u.company_name || u.companyName || undefined,
+    companyAddons: u.companies?.addons || u.companyAddons || [],
     avatarUrl: u.avatar_url || u.avatarUrl || undefined,
     createdBy: u.created_by != null ? String(u.created_by) : null,
     phoneNumber: u.phone_number || u.phoneNumber || undefined,
@@ -59,6 +63,7 @@ function mapUser(u: any): UserProfile {
     emergencyContact: u.emergency_contact || u.emergencyContact || undefined,
     deviceModel: u.device_model || u.deviceModel || undefined,
     deviceId: u.device_id || u.deviceId || undefined,
+    faceEnrolled: Array.isArray(u.face_descriptor) || !!u.faceEnrolled,
     createdAt: u.created_at || u.createdAt,
     shiftId: u.shift_id != null ? String(u.shift_id) : null,
     shiftSchedule: u.shift_schedule || null,
@@ -234,7 +239,8 @@ export class AttendanceService {
       }
 
       // Device lock: superadmin & admin bebas; employee dikunci ke device pertama
-      if (profile.role === 'employee') {
+      // PT dengan absen wajah tidak dikunci ke perangkat: wajah yang memastikan orangnya.
+      if (profile.role === 'employee' && !profile.companyAddons?.includes('face')) {
         const dev = await getDeviceInfo();
         const devId = (dev as any).deviceId ?? (dev as any).id ?? null;
         const devModel = (dev as any).modelName ?? (dev as any).model ?? null;
@@ -293,7 +299,7 @@ export class AttendanceService {
 
       const { data, error } = await supabase
         .from('profiles')
-        .select('*, companies(name)')
+        .select('*, companies(name, addons)')
         .eq('id', targetId)
         .maybeSingle();
 
@@ -302,6 +308,13 @@ export class AttendanceService {
     } catch {
       return null;
     }
+  }
+
+  /** Daftar wajah sekali. Menggantinya harus lewat reset admin (dijaga di database). */
+  static async enrollFace(userId: string, face: number[]): Promise<{ success: boolean; message: string }> {
+    const { error } = await supabase.from('profiles').update({ face_descriptor: face }).eq('id', userId);
+    if (error) return { success: false, message: error.message };
+    return { success: true, message: 'Wajah terdaftar. Absen berikutnya akan dicocokkan dengan wajah ini.' };
   }
 
   static async updateAvatar(userId: string, avatarUrl: string): Promise<{ success: boolean; user?: UserProfile; message?: string }> {
@@ -358,6 +371,14 @@ export class AttendanceService {
     if (params.password.length < 6) return { success: false, message: 'Kata sandi minimal 6 karakter.' };
 
     const { authEmail, mapped } = toAuthEmail(typedRaw);
+
+    // Database juga menolak, tetapi di sana akun auth sudah terlanjur dibuat. Cek dulu di sini.
+    if ((params.role || 'employee') === 'employee' && params.companyId) {
+      const usage = await this.getPlanUsage(params.companyId);
+      if (usage && usage.users >= usage.maxUsers) {
+        return { success: false, message: `Kuota paket ${usage.planName} sudah penuh (${usage.maxUsers} user). Hubungi PresensiPro untuk menambah user.` };
+      }
+    }
 
     try {
       let newUserId: string | null = null;
@@ -535,11 +556,11 @@ export class AttendanceService {
     try {
       const { error } = await supabase
         .from('profiles')
-        .update({ device_model: null, device_id: null })
+        .update({ device_model: null, device_id: null, face_descriptor: null })
         .eq('id', id);
 
       if (error) throw new Error(error.message);
-      return { success: true, message: 'Kunci perangkat direset. Karyawan bisa login dari HP baru.' };
+      return { success: true, message: 'Kunci perangkat dan data wajah direset. Karyawan bisa login dari HP baru dan mendaftarkan wajah lagi.' };
     } catch (e: any) {
       return { success: false, message: e?.message || 'Gagal reset perangkat.' };
     }
@@ -601,6 +622,10 @@ export class AttendanceService {
     const officeColor = isHexColor(params.color) ? (params.color as string) : '#2196F3';
 
     try {
+      const usage = params.companyId ? await this.getPlanUsage(params.companyId) : null;
+      if (usage && usage.offices >= usage.maxOffices) {
+        return { success: false, message: `Paket ${usage.planName} hanya untuk ${usage.maxOffices} titik kantor. Naik paket untuk menambah kantor.` };
+      }
       const { data, error } = await supabase
         .from('office_settings')
         .insert({
@@ -709,7 +734,7 @@ export class AttendanceService {
 
   static async getAllUsers(companyId?: string): Promise<UserProfile[]> {
     try {
-      let query = supabase.from('profiles').select('*, companies(name)').order('created_at', { ascending: false });
+      let query = supabase.from('profiles').select('*, companies(name, addons)').order('created_at', { ascending: false });
       if (companyId) {
         query = query.eq('company_id', companyId);
       }
@@ -791,6 +816,8 @@ export class AttendanceService {
     endDate?: string;
     photoUrl?: string;
     documentUrl?: string;
+    /** Descriptor wajah saat absen; dicocokkan dan dibuang oleh trigger database. */
+    face?: number[];
     /** Tanggal kerja (shift malam: pulang lewat tengah malam tercatat di tanggal masuk). Hanya hari ini/kemarin. */
     workDate?: string;
   }): Promise<AttendanceRecord> {
@@ -868,6 +895,7 @@ export class AttendanceService {
       end_date: params.endDate || today,
       photo_url: params.photoUrl ?? null,
       document_url: params.documentUrl ?? null,
+      face_probe: params.face ?? null,
       approval_status: sType === 'izin_sakit' ? 'pending' : 'approved',
       company_id: validCompanyId,
     };
@@ -894,21 +922,90 @@ export class AttendanceService {
     return recs.find((r) => r.date === today && r.sessionType !== 'izin_sakit') || null;
   }
 
-  static async getCompanies(): Promise<{ id: string; name: string }[]> {
+  static async getCompanies(): Promise<Company[]> {
     try {
       const { data, error } = await supabase.from('companies').select('*').order('name');
       if (!error && data) {
-        return data.map((c: any) => ({ id: String(c.id), name: c.name }));
+        // Jumlah kantor per PT untuk kuota cabang; superadmin membaca semua PT.
+        const { data: offices } = await supabase.from('office_settings').select('company_id');
+        const officeCount: Record<string, number> = {};
+        (offices || []).forEach((o: any) => {
+          if (o.company_id) officeCount[o.company_id] = (officeCount[o.company_id] || 0) + 1;
+        });
+        return data.map((c: any) => ({
+          id: String(c.id),
+          name: c.name,
+          planCode: c.plan_code || 'starter',
+          extraUsers: c.extra_users || 0,
+          addons: c.addons || [],
+          officeCount: officeCount[c.id] || 0,
+        }));
       }
     } catch {}
     return [];
   }
 
-  static async createCompany(name: string): Promise<{ success: boolean; message: string }> {
+  static async getPlans(): Promise<Plan[]> {
+    const { data } = await supabase.from('plans').select('*').order('sort');
+    return (data || []).map((p: any) => ({
+      code: p.code,
+      name: p.name,
+      pricePerUser: p.price_per_user,
+      maxUsers: p.max_users,
+      maxOffices: p.max_offices,
+    }));
+  }
+
+  /** Pemakaian kuota satu PT. null bila tidak terbaca: biarkan database yang memutuskan. */
+  static async getPlanUsage(companyId: string): Promise<PlanUsage | null> {
+    try {
+      const [company, users, offices] = await Promise.all([
+        supabase.from('companies').select('extra_users, plans(name, max_users, max_offices)').eq('id', companyId).maybeSingle(),
+        supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('role', 'employee'),
+        supabase.from('office_settings').select('id', { count: 'exact', head: true }).eq('company_id', companyId),
+      ]);
+      const plan: any = company.data?.plans;
+      if (!plan || users.count == null || offices.count == null) return null;
+      return {
+        planName: plan.name,
+        users: users.count,
+        maxUsers: plan.max_users + (company.data?.extra_users || 0),
+        offices: offices.count,
+        maxOffices: plan.max_offices,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  static async updateCompanyPlan(
+    id: string,
+    params: { planCode: string; extraUsers: number; payroll: boolean; face: boolean }
+  ): Promise<{ success: boolean; message: string }> {
+    if (!Number.isInteger(params.extraUsers) || params.extraUsers < 0) {
+      return { success: false, message: 'User tambahan harus angka bulat, minimal 0.' };
+    }
+    try {
+      const { data: current, error: readError } = await supabase.from('companies').select('addons').eq('id', id).single();
+      if (readError) throw new Error(readError.message);
+      const others = ((current?.addons || []) as string[]).filter((x) => x !== 'payroll' && x !== 'face');
+      const addons = [...others, ...(params.payroll ? ['payroll'] : []), ...(params.face ? ['face'] : [])];
+      const { error } = await supabase
+        .from('companies')
+        .update({ plan_code: params.planCode, extra_users: params.extraUsers, addons })
+        .eq('id', id);
+      if (error) throw new Error(error.message);
+      return { success: true, message: 'Paket berhasil disimpan.' };
+    } catch (e: any) {
+      return { success: false, message: e?.message || 'Gagal menyimpan paket.' };
+    }
+  }
+
+  static async createCompany(name: string, planCode?: string): Promise<{ success: boolean; message: string }> {
     const trimmed = name.trim();
     if (!trimmed) return { success: false, message: 'Nama PT tidak boleh kosong.' };
     try {
-      const { error } = await supabase.from('companies').insert({ name: trimmed });
+      const { error } = await supabase.from('companies').insert(planCode ? { name: trimmed, plan_code: planCode } : { name: trimmed });
       if (error) throw new Error(error.message);
       return { success: true, message: `PT ${trimmed} berhasil dibuat.` };
     } catch (e: any) {
@@ -1247,7 +1344,7 @@ export class AttendanceService {
 
   static async getAuditLogs(companyId?: string): Promise<import('../types/attendance').AuditLog[]> {
     try {
-      let query = supabase.from('audit_logs').select('*, companies(name)').order('created_at', { ascending: false }).limit(100);
+      let query = supabase.from('audit_logs').select('*, companies(name, addons)').order('created_at', { ascending: false }).limit(100);
       if (companyId) {
         query = query.eq('company_id', companyId);
       }

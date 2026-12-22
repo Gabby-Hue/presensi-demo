@@ -524,9 +524,15 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
                     onPress={() => togglePassword(item.id)}
                   />
                   <IconButton
-                    icon={device ? 'lock' : 'unlock'}
-                    label={device ? `Terkunci di ${device}. Buka kunci ${item.fullName}` : `${item.fullName} belum terkunci ke perangkat`}
-                    disabled={!device || resettingId === item.id}
+                    icon={device || item.faceEnrolled ? 'lock' : 'unlock'}
+                    label={
+                      device
+                        ? `Terkunci di ${device}. Buka kunci ${item.fullName}`
+                        : item.faceEnrolled
+                          ? `Reset data wajah ${item.fullName}`
+                          : `${item.fullName} belum terkunci ke perangkat`
+                    }
+                    disabled={!(device || item.faceEnrolled) || resettingId === item.id}
                     onPress={() => handleResetDevice(item)}
                   />
                   <IconButton icon="edit-2" label={'Edit ' + item.fullName} onPress={() => openEdit(item)} />
@@ -570,7 +576,7 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
             <Text style={styles.label}>Lama kerja sehari</Text>
             <SelectDropdown options={[{ value: 'keep', label: 'Tidak diubah' }, ...WORK_OPTIONS]} value={bulkWork} onChange={setBulkWork} accessibilityLabel="Lama kerja sehari untuk semua" />
           </View>
-          <Text style={styles.hint}>Pindah departemen ada di menu Departemen, gaji di menu Gaji, jadwal di menu Shift. Semuanya juga bisa sekaligus.</Text>
+          <Text style={styles.hint}>{process.env.EXPO_PUBLIC_SANDBOX ? 'Pindah departemen ada di menu Departemen, jadwal di menu Shift.' : 'Pindah departemen ada di menu Departemen, gaji di menu Gaji, jadwal di menu Shift. Semuanya juga bisa sekaligus.'}</Text>
           {editError && <Text style={styles.error}>{editError}</Text>}
           <Button title={`Simpan untuk ${shown.length} karyawan`} loading={editSaving} disabled={!bulkQuota && bulkWork === 'keep'} onPress={handleBulkSave} />
         </View>
@@ -660,7 +666,7 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
         onClose={() => setUserToResetDevice(null)}
         onConfirm={confirmResetDevice}
         title="Buka kunci perangkat?"
-        message={`Sekarang akun ${userToResetDevice?.fullName} hanya bisa dipakai di ${userToResetDevice?.deviceModel || 'satu perangkat'}. Setelah dibuka, akun terkunci lagi ke HP atau browser berikutnya yang dipakai masuk.`}
+        message={`Sekarang akun ${userToResetDevice?.fullName} hanya bisa dipakai di ${userToResetDevice?.deviceModel || 'satu perangkat'}. Setelah dibuka, akun terkunci lagi ke HP atau browser berikutnya yang dipakai masuk.${userToResetDevice?.faceEnrolled ? ' Data wajah juga dihapus, karyawan perlu mendaftarkan wajah lagi.' : ''}`}
         confirmText="Buka kunci"
         cancelText="Batal"
         icon="unlock"

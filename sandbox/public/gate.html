@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandbox PresensiPro</title>
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body { font: 15px/1.5 system-ui, sans-serif; color: #15202b; background: #eef2f6; min-height: 100vh; display: grid; place-items: center; padding: 20px }
+  main { background: #fff; width: 100%; max-width: 400px; padding: 32px; border-radius: 14px; border-top: 4px solid #0061a4; box-shadow: 0 12px 32px rgba(10,40,70,.1); animation: up .4s ease-out }
+  h1 { font-size: 21px; margin-bottom: 4px }
+  p { color: #546475; margin-bottom: 20px }
+  label { display: block; font-weight: 600; margin-bottom: 6px }
+  input { width: 100%; padding: 12px; font: 600 18px ui-monospace, monospace; letter-spacing: 2px; text-transform: uppercase; border: 1px solid #c3ced9; border-radius: 8px }
+  input:focus-visible, button:focus-visible { outline: 3px solid #8cc4f0; outline-offset: 2px }
+  button { width: 100%; margin-top: 12px; padding: 12px; font: 600 15px system-ui, sans-serif; border-radius: 8px; border: 1px solid #0061a4; background: #0061a4; color: #fff; cursor: pointer; transition: background .15s, transform .15s }
+  button:hover { background: #004d83; transform: translateY(-1px) }
+  button.alt { background: #fff; color: #0061a4 }
+  button.alt:hover { background: #e8f3fc }
+  button:disabled { opacity: .6; cursor: wait }
+  #msg { color: #b3261e; margin: 12px 0 0; min-height: 22px }
+  @keyframes up { from { opacity: 0; transform: translateY(12px) } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Sandbox PresensiPro</h1>
+  <p id="sub">Masukkan kunci akses yang dikirim lewat WhatsApp.</p>
+  <form id="form">
+    <label for="key">Kunci akses</label>
+    <input id="key" placeholder="SBX-____-__" maxlength="11" autocomplete="off" spellcheck="false" required>
+    <button value="admin">Masuk sebagai admin</button>
+    <button value="employee" class="alt">Lihat sebagai karyawan</button>
+    <p id="msg" role="alert"></p>
+  </form>
+</main>
+<script>
+  const slug = location.pathname.split('/')[2];
+  const $ = (id) => document.getElementById(id);
+  const cookie = (k, v) => { document.cookie = `${k}=${v}; path=/; max-age=31536000; SameSite=Lax`; };
+
+  function locked(text) {
+    $('form').hidden = true;
+    $('sub').textContent = text;
+  }
+
+  fetch(`/s/${slug}/info`).then(async (r) => {
+    const d = await r.json();
+    if (!r.ok) return locked(d.error);
+    $('title').textContent = `Sandbox ${d.companyName}`;
+    if (!d.active) locked('Masa sandbox sudah habis. Hubungi WA kantor untuk perpanjang.');
+  });
+
+  // Harus sama dengan kunci penyimpanan di aplikasi (deviceService.ts dan lib/api.ts).
+  function deviceId() {
+    let id = localStorage.getItem('epresensi_device_fingerprint');
+    if (!id) {
+      id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
+      localStorage.setItem('epresensi_device_fingerprint', id);
+    }
+    cookie('epresensi_device_id', id);
+    return id;
+  }
+
+  $('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const buttons = [...$('form').querySelectorAll('button')];
+    buttons.forEach((b) => (b.disabled = true));
+    $('msg').textContent = '';
+    try {
+      const r = await fetch(`/s/${slug}/enter`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: $('key').value, as: e.submitter?.value || 'admin', deviceId: deviceId() }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error);
+      localStorage.setItem(d.storageKey, JSON.stringify(d.session));
+      location.href = '/';
+    } catch (err) {
+      $('msg').textContent = err.message;
+      buttons.forEach((b) => (b.disabled = false));
+    }
+  });
+</script>
+</body>
+</html>

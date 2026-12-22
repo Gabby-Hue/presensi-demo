@@ -49,6 +49,19 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [photoPickerModal, setPhotoPickerModal] = useState(false);
   const [cameraModalVisible, setCameraModalVisible] = useState(false);
+  const [faceMode, setFaceMode] = useState(false);
+
+  const enrollFace = async (face?: number[]) => {
+    if (!face) return;
+    const res = await AttendanceService.enrollFace(user.id, face);
+    if (!res.success) {
+      fail();
+      return Alert.alert('Wajah belum tersimpan', res.message);
+    }
+    onUpdateUser?.({ ...user, faceEnrolled: true });
+    succeed();
+    Alert.alert('Wajah terdaftar', res.message);
+  };
 
   const [info, setInfo] = useState({
     phoneNumber: user.phoneNumber || '',
@@ -292,9 +305,30 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         </View>
 
         <View style={isWide && styles.colMain}>
-        {user.role === 'employee' && (
+        {user.role === 'employee' && !process.env.EXPO_PUBLIC_SANDBOX && user.companyAddons?.includes('payroll') && (
           <Card title="Slip gaji">
             <PayslipList user={user} />
+          </Card>
+        )}
+
+        {user.role === 'employee' && user.companyAddons?.includes('face') && (
+          <Card title="Absen wajah">
+            <View style={styles.form}>
+              <Text style={styles.factNote}>
+                {user.faceEnrolled
+                  ? 'Wajah sudah terdaftar. Untuk mengganti, minta admin mereset data wajah Anda.'
+                  : 'Daftarkan wajah sekali. Setiap absen, wajah Anda dicocokkan dengan data ini. Yang disimpan hanya angka ciri wajah, bukan fotonya.'}
+              </Text>
+              {!user.faceEnrolled && (
+                <Button
+                  title="Daftarkan wajah"
+                  onPress={() => {
+                    setFaceMode(true);
+                    setCameraModalVisible(true);
+                  }}
+                />
+              )}
+            </View>
           </Card>
         )}
 
@@ -372,12 +406,18 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
       <CameraModal
         visible={cameraModalVisible}
-        onClose={() => setCameraModalVisible(false)}
-        onConfirmPhoto={async (photoUri) => {
+        onClose={() => {
           setCameraModalVisible(false);
-          await uploadAndSaveAvatar(photoUri);
+          setFaceMode(false);
         }}
-        attendanceTypeLabel="Foto profil"
+        onConfirmPhoto={async (photoUri, face) => {
+          setCameraModalVisible(false);
+          setFaceMode(false);
+          if (faceMode) await enrollFace(face);
+          else await uploadAndSaveAvatar(photoUri);
+        }}
+        attendanceTypeLabel={faceMode ? 'Daftar wajah' : 'Foto profil'}
+        faceScan={faceMode}
       />
     </ContainerComp>
   );

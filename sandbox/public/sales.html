@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandbox - Panel Sales</title>
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body { font: 15px/1.5 system-ui, sans-serif; color: #15202b; background: #eef2f6; padding: 24px }
+  main { max-width: 900px; margin: auto }
+  h1 { font-size: 24px; margin-bottom: 16px }
+  section, li { background: #fff; border-radius: 12px; padding: 20px; margin-bottom: 14px; box-shadow: 0 4px 14px rgba(10,40,70,.07); animation: up .35s ease-out }
+  form { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; align-items: end }
+  label { display: block; font-weight: 600; font-size: 13px }
+  select { width: 100%; padding: 10px; margin-top: 4px; font: inherit; border: 1px solid #c3ced9; border-radius: 8px; background: #fff }
+  label.check { display: flex; gap: 8px; align-items: center; min-height: 44px }
+  label.check input { width: auto; margin: 0 }
+  input { width: 100%; padding: 10px; margin-top: 4px; font: inherit; border: 1px solid #c3ced9; border-radius: 8px }
+  input:focus-visible, button:focus-visible { outline: 3px solid #8cc4f0; outline-offset: 2px }
+  button { padding: 10px 14px; font: 600 14px system-ui, sans-serif; border-radius: 8px; border: 1px solid #0061a4; background: #0061a4; color: #fff; cursor: pointer; transition: background .15s, transform .15s }
+  button:hover { background: #004d83; transform: translateY(-1px) }
+  button.alt { background: #fff; color: #0061a4 }
+  button.alt:hover { background: #e8f3fc }
+  ul { list-style: none; padding: 0 }
+  li { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; transition: box-shadow .2s }
+  li:hover { box-shadow: 0 10px 26px rgba(10,40,70,.13) }
+  li div { flex: 1 1 320px }
+  small { color: #546475; display: block }
+  .tag { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 6px; margin-left: 8px; background: #e3f3e8; color: #17663a }
+  .tag.off { background: #fbe9e7; color: #9a2b20 }
+  #share { border-left: 4px solid #0061a4 }
+  #share pre { white-space: pre-wrap; font-size: 14px; margin: 8px 0 12px }
+  #msg { color: #b3261e; margin-bottom: 8px }
+  [hidden] { display: none !important }
+  @keyframes up { from { opacity: 0; transform: translateY(10px) } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sandbox</h1>
+  <p id="msg" role="alert"></p>
+
+  <section id="login">
+    <form id="loginForm">
+      <label>Kunci sales<input id="salesKey" type="password" required></label>
+      <button>Masuk</button>
+    </form>
+  </section>
+
+  <div id="panel" hidden>
+    <section>
+      <form id="createForm">
+        <label>Nama klien<input name="clientName" required></label>
+        <label>Nomor WhatsApp<input name="whatsapp" inputmode="tel" placeholder="6281234567890" required></label>
+        <label>Nama PT<input name="companyName" required></label>
+        <label>Durasi (hari)<input name="days" type="number" min="1" max="60" value="14" required></label>
+        <label>Paket<select name="planCode" id="planSelect" required></select></label>
+        <label class="check"><input name="payroll" type="checkbox"> Add-on gaji</label>
+        <button>Buat Sandbox</button>
+      </form>
+    </section>
+    <section id="share" hidden>
+      <strong>Kirim ke klien. Kunci hanya tampil sekali.</strong>
+      <pre id="shareText"></pre>
+      <button id="copy">Salin pesan</button>
+      <button id="wa" class="alt">Buka WhatsApp</button>
+    </section>
+    <ul id="list"></ul>
+  </div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let salesKey = sessionStorage.getItem('salesKey') || '';
+  let phone = '';
+
+  async function api(path, method = 'GET', body) {
+    const r = await fetch('/sales/api/' + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-Sales-Key': salesKey },
+      body: body && JSON.stringify(body),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    return d;
+  }
+  const run = async (fn) => {
+    $('msg').textContent = '';
+    try { await fn(); } catch (e) { $('msg').textContent = e.message; }
+  };
+  const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text, className: cls || '' });
+  const date = (s) => (s ? new Date(s).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) : 'belum pernah');
+
+  function share(s, whatsapp) {
+    phone = whatsapp.replace(/\D/g, '').replace(/^0/, '62');
+    $('shareText').textContent = `Halo, ini akses sandbox PresensiPro Anda.\nLink: ${location.origin}/s/${s.slug}\nKunci: ${s.key}\nBerlaku ${s.days} hari.`;
+    $('share').hidden = false;
+  }
+
+  function button(text, cls, onClick) {
+    const b = el('button', text, cls);
+    b.onclick = () => run(onClick);
+    return b;
+  }
+
+  async function load() {
+    const { sandboxes, plans } = await api('sandboxes');
+    const planName = Object.fromEntries(plans.map((p) => [p.code, p.name]));
+    if (!$('planSelect').options.length) {
+      $('planSelect').replaceChildren(...plans.map((p) => Object.assign(document.createElement('option'), { value: p.code, textContent: p.name })));
+    }
+    $('login').hidden = true;
+    $('panel').hidden = false;
+    $('list').replaceChildren(...sandboxes.map((s) => {
+      const li = document.createElement('li');
+      const info = document.createElement('div');
+      const title = el('strong', s.companyName);
+      info.append(title, el('span', s.active ? 'Aktif' : 'Terkunci', s.active ? 'tag' : 'tag off'),
+        el('small', `${s.clientName}, ${s.whatsapp}`),
+        el('small', `Paket ${planName[s.planCode] || s.planCode}${s.addons.includes('payroll') ? ' + gaji' : ''}, ${s.users} karyawan, trial ${s.days} hari`),
+        el('small', s.active ? `Aktif sampai ${date(s.activeUntil)}` : `Data dihapus ${date(s.deleteAfter)}`),
+        el('small', `Terakhir dibuka: ${date(s.lastOpenedAt)}`));
+      li.append(info,
+        button('Perpanjang', '', async () => {
+          const days = prompt('Perpanjang berapa hari? (1-60)', s.days);
+          if (!days) return;
+          share(await api(`sandboxes/${s.id}/renew`, 'POST', { days: Number(days) }), s.whatsapp);
+          await load();
+        }),
+        button('Unduh data', 'alt', async () => {
+          const r = await fetch(`/sales/api/sandboxes/${s.id}/export`, { headers: { 'X-Sales-Key': salesKey } });
+          if (!r.ok) throw new Error((await r.json()).error);
+          const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await r.blob()), download: `trial-${s.slug}.json` });
+          a.click();
+          URL.revokeObjectURL(a.href);
+        }));
+      if (s.active) {
+        li.append(button('Kunci Sandbox', 'alt', async () => {
+          if (!confirm(`Kunci sandbox ${s.companyName}? Klien langsung keluar.`)) return;
+          await api(`sandboxes/${s.id}/lock`, 'POST');
+          await load();
+        }));
+      }
+      return li;
+    }));
+  }
+
+  $('loginForm').onsubmit = (e) => {
+    e.preventDefault();
+    salesKey = $('salesKey').value.trim();
+    run(async () => { await load(); sessionStorage.setItem('salesKey', salesKey); });
+  };
+  $('createForm').onsubmit = (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(e.target));
+    data.days = Number(data.days);
+    data.payroll = !!data.payroll;
+    const submit = e.target.querySelector('button');
+    submit.disabled = true;
+    run(async () => {
+      share(await api('sandboxes', 'POST', data), data.whatsapp);
+      e.target.reset();
+      await load();
+    }).finally(() => (submit.disabled = false));
+  };
+  $('copy').onclick = () => run(() => navigator.clipboard.writeText($('shareText').textContent));
+  $('wa').onclick = () => window.open(`https://wa.me/${phone}?text=${encodeURIComponent($('shareText').textContent)}`, '_blank', 'noopener');
+  if (salesKey) run(load);
+</script>
+</body>
+</html>

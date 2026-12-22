@@ -4,6 +4,28 @@ export interface Company {
   id: string;
   name: string;
   createdAt?: string;
+  planCode: string;
+  /** User di atas kuota paket, ditagih per bulan. */
+  extraUsers: number;
+  /** Fitur berbayar terpisah, misalnya 'payroll'. */
+  addons: string[];
+  officeCount: number;
+}
+
+export interface Plan {
+  code: string;
+  name: string;
+  pricePerUser: number;
+  maxUsers: number;
+  maxOffices: number;
+}
+
+export interface PlanUsage {
+  planName: string;
+  users: number;
+  maxUsers: number;
+  offices: number;
+  maxOffices: number;
 }
 
 export interface DepartmentItem {
@@ -30,6 +52,7 @@ export interface UserProfile {
   department?: string;
   companyId?: string | null;
   companyName?: string;
+  companyAddons?: string[];
   avatarUrl?: string;
   createdBy?: string | null;
   phoneNumber?: string;
@@ -39,6 +62,7 @@ export interface UserProfile {
   emergencyContact?: string;
   deviceModel?: string;
   deviceId?: string;
+  faceEnrolled?: boolean;
   createdAt?: string;
   /** Data lama: shift tetap. Sekarang jadwal diatur lewat shiftSchedule saja. */
   shiftId?: string | null;

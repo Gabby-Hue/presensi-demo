@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { Text } from '../ui/Text';
 import { AttendanceService } from '../../services/attendanceService';
-import { AttendanceRecord, AuditLog, OfficeSettings, ShiftSwap, UserProfile } from '../../types/attendance';
+import { AttendanceRecord, AuditLog, Company, OfficeSettings, ShiftSwap, UserProfile } from '../../types/attendance';
 import { Avatar } from '../ui/Avatar';
 import { Card } from '../ui/Card';
 import { Modal } from '../ui/Modal';
@@ -21,6 +21,7 @@ import { LeaveDetailModal } from './LeaveDetailModal';
 import { AdminEmployeeManager } from './AdminEmployeeManager';
 import { AdminDepartmentManager } from './AdminDepartmentManager';
 import { AdminCompanyManager } from './AdminCompanyManager';
+import { AdminBillingOverview, AdminInvoiceList } from './AdminBilling';
 import { AdminEmployeeRecap } from './AdminEmployeeRecap';
 import { AdminApprovalQueue } from './AdminApprovalQueue';
 import { AdminDepartmentReport } from './AdminDepartmentReport';
@@ -53,7 +54,7 @@ interface AdminDashboardProps {
   onPressProfile?: () => void;
 }
 
-type TabKey = 'companies' | 'monitoring' | 'charts' | 'report' | 'geofence' | 'departments' | 'employees' | 'shifts' | 'payroll' | 'approval';
+type TabKey = 'overview' | 'invoices' | 'admins' | 'companies' | 'monitoring' | 'charts' | 'report' | 'geofence' | 'departments' | 'employees' | 'shifts' | 'payroll' | 'approval';
 
 const TABS: Array<{
   key: TabKey;
@@ -62,13 +63,17 @@ const TABS: Array<{
   superOnly?: boolean;
   branchOnly?: boolean;
 }> = [
-  { key: 'companies', label: 'PT dan admin', icon: 'briefcase', superOnly: true },
+  { key: 'overview', label: 'Ringkasan', icon: 'pie-chart', superOnly: true },
+  { key: 'companies', label: 'PT & paket', icon: 'briefcase', superOnly: true },
+  { key: 'invoices', label: 'Tagihan', icon: 'credit-card', superOnly: true },
+  { key: 'admins', label: 'Admin PT', icon: 'user-check', superOnly: true },
   { key: 'monitoring', label: 'Hari ini', icon: 'home' },
   { key: 'charts', label: 'Grafik', icon: 'bar-chart-2' },
   { key: 'approval', label: 'Persetujuan', icon: 'inbox', branchOnly: true },
   { key: 'employees', label: 'Karyawan', icon: 'users', branchOnly: true },
   { key: 'report', label: 'Laporan', icon: 'file-text', branchOnly: true },
-  { key: 'payroll', label: 'Gaji', icon: 'credit-card', branchOnly: true },
+  // Build sandbox tanpa payroll
+  ...(process.env.EXPO_PUBLIC_SANDBOX ? [] : [{ key: 'payroll' as const, label: 'Gaji', icon: 'credit-card' as const, branchOnly: true }]),
   { key: 'shifts', label: 'Shift', icon: 'clock', branchOnly: true },
   { key: 'departments', label: 'Departemen', icon: 'grid', branchOnly: true },
   { key: 'geofence', label: 'Lokasi kantor', icon: 'map-pin', branchOnly: true },
@@ -89,13 +94,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   const isSuper = currentAdmin.role === 'superadmin';
   const hasNoOffices = !isSuper && officeList.length === 0;
-  const [activeTab, setActiveTab] = useState<TabKey>(isSuper ? 'companies' : 'monitoring');
+  const [activeTab, setActiveTab] = useState<TabKey>(isSuper ? 'overview' : 'monitoring');
   // Daftar karyawan selalu memuat admin sendiri, jadi terisi berarti data sudah termuat.
   const loaded = users.length > 0;
   useEffect(() => {
     if (loaded && hasNoOffices) setActiveTab('geofence');
   }, [loaded]);
-  const [companiesList, setCompaniesList] = useState<{ id: string; name: string }[]>([]);
+  const [companiesList, setCompaniesList] = useState<Company[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [selectedRecord, setSelectedRecord] = useState<AttendanceRecord | null>(null);
   const [recapEmployee, setRecapEmployee] = useState<UserProfile | null>(null);
@@ -221,8 +226,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Superadmin HANYA melihat menu PT & Admin dan Monitoring Cabang (Pusat)
   // Admin Branch HANYA melihat menu operasional cabang
   const visibleTabs = TABS.filter((t) => {
+    // Gaji adalah add-on per PT
+    if (t.key === 'payroll' && !currentAdmin.companyAddons?.includes('payroll')) return false;
     if (isSuper) {
-      return t.superOnly || t.key === 'charts' || t.key === 'departments' || (t.key === 'monitoring' && !t.branchOnly);
+      return !!t.superOnly;
     } else {
       return !t.superOnly;
     }
@@ -231,7 +238,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const todayLabel = new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
   const PAGE_META: Record<TabKey, { title: string; sub: string }> = {
-    companies: { title: 'PT dan admin', sub: 'Perusahaan dan admin yang mengelolanya.' },
+    overview: { title: 'Ringkasan pelanggan', sub: 'Pendapatan, tagihan, dan PT yang perlu ditindaklanjuti.' },
+    companies: { title: 'PT & paket', sub: 'Paket, masa aktif, dan tagihan tiap PT.' },
+    invoices: { title: 'Tagihan', sub: 'Semua tagihan pelanggan.' },
+    admins: { title: 'Admin PT', sub: 'Akun admin yang mengelola tiap PT.' },
     monitoring: { title: isSuper ? 'Semua cabang hari ini' : 'Kehadiran hari ini', sub: todayLabel },
     charts: { title: 'Grafik', sub: isSuper ? 'Bandingkan PT, departemen, dan waktu.' : 'Bandingkan hari, bulan, dan departemen.' },
     report: { title: 'Laporan', sub: 'Lihat atau unduh kehadiran dan kegiatan karyawan.' },
@@ -446,8 +456,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       )}
 
       {/* 6. TAB PT & ADMIN CABANG (HANYA SUPERADMIN) */}
-      {activeTab === 'companies' && isSuper && (
+      {activeTab === 'overview' && isSuper && <AdminBillingOverview onOpen={openTab} />}
+      {activeTab === 'invoices' && isSuper && <AdminInvoiceList />}
+      {(activeTab === 'companies' || activeTab === 'admins') && isSuper && (
         <AdminCompanyManager
+          key={activeTab}
+          section={activeTab}
           currentAdmin={currentAdmin}
           users={users}
           onChanged={onRefreshUsers}

@@ -209,6 +209,7 @@ function AppContent() {
     photoUrl?: string;
     documentUrl?: string;
     workDate?: string;
+    face?: number[];
   }) => {
     if (!currentUser) return;
 

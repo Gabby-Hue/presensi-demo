@@ -15,3 +15,8 @@ e-presensi.apk
 
 .vercel
 .env*
+
+.env.sandbox
+
+dist-sandbox/
+sandbox/node_modules/

@@ -18,6 +18,7 @@ import { colors, fontFamily, fontSize, radius, spacing } from '../../theme';
 import { clockWIB } from '../../utils/rail';
 import { tap } from '../../services/feedbackService';
 import { t } from '../../i18n';
+import { scanFace } from '../../services/faceService';
 
 /** Isi stempel di bawah foto. */
 export interface PhotoStamp {
@@ -30,9 +31,11 @@ export interface PhotoStamp {
 interface CameraModalProps {
   visible: boolean;
   onClose: () => void;
-  onConfirmPhoto: (photoUri: string) => void;
+  onConfirmPhoto: (photoUri: string, face?: number[]) => void;
   attendanceTypeLabel: string;
   stamp?: PhotoStamp;
+  /** Wajib lolos pindai wajah (toleh kiri-kanan) sebelum foto diambil. */
+  faceScan?: boolean;
 }
 
 const PHOTO = { w: 480, h: 640, strip: 136 };
@@ -67,6 +70,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
   onConfirmPhoto,
   attendanceTypeLabel,
   stamp,
+  faceScan,
 }) => {
   const [permission, requestPermission] = useCameraPermissions();
   const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
@@ -74,6 +78,8 @@ export const CameraModal: React.FC<CameraModalProps> = ({
   const [webStream, setWebStream] = useState<MediaStream | null>(null);
   const [webError, setWebError] = useState<string | null>(null);
   const [facing, setFacing] = useState<'front' | 'back'>('front');
+  const [faceHint, setFaceHint] = useState<string | null>(null);
+  const faceRef = useRef<number[] | undefined>(undefined);
 
   const cameraRef = useRef<CameraView>(null);
   const videoNodeRef = useRef<HTMLVideoElement | null>(null);
@@ -197,8 +203,13 @@ export const CameraModal: React.FC<CameraModalProps> = ({
   };
 
   const handleTakePicture = async () => {
+    if (faceScan && Platform.OS !== 'web') {
+      setWebError('Absen wajah untuk sementara hanya bisa lewat versi web.');
+      return;
+    }
     if (Platform.OS === 'web' && webError) {
-      fileInputRef.current?.click();
+      // Unggah dari kamera ponsel melewati cek keaktifan, jadi ditutup saat absen wajah.
+      if (!faceScan) fileInputRef.current?.click();
       return;
     }
     setCapturing(true);
@@ -207,6 +218,14 @@ export const CameraModal: React.FC<CameraModalProps> = ({
       if (Platform.OS === 'web') {
         // Web Canvas Snapshot (Dipangkas 3:4 portrait natural + anti-terpotong)
         const video = videoNodeRef.current;
+        faceRef.current = undefined;
+        if (faceScan && video) {
+          try {
+            faceRef.current = await scanFace(video, setFaceHint);
+          } finally {
+            setFaceHint(null);
+          }
+        }
         // Sebelum gambar pertama datang, hasilnya hitam; tunggu paling lama 5 detik
         for (let i = 0; video && video.readyState < 2 && i < 50; i++) await new Promise((r) => setTimeout(r, 100));
         if (video && video.readyState >= 2) {
@@ -265,7 +284,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
 
   const handleConfirm = () => {
     if (capturedPhoto) {
-      onConfirmPhoto(capturedPhoto);
+      onConfirmPhoto(capturedPhoto, faceRef.current);
       setCapturedPhoto(null);
       stopWebCamera();
       onClose();
@@ -289,7 +308,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
     <View style={styles.guideOverlay}>
       <View style={styles.guideFrame} />
       <Text style={styles.guideText}>
-        {facing === 'front' ? 'Posisikan wajah Anda di dalam bingkai' : 'Arahkan kamera ke objek atau lokasi kerja'}
+        {faceHint || (facing === 'front' ? 'Posisikan wajah Anda di dalam bingkai' : 'Arahkan kamera ke objek atau lokasi kerja')}
       </Text>
     </View>
   );
@@ -313,7 +332,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
             <Text style={styles.messageTitle}>Kamera belum bisa dibuka di halaman ini</Text>
             <Text style={styles.messageText}>{webError}</Text>
             <Text style={styles.messageText}>Anda tetap bisa berfoto lewat kamera ponsel.</Text>
-            <Button title="Buka kamera ponsel" style={styles.messageBtn} onPress={() => fileInputRef.current?.click()} />
+            {!faceScan && <Button title="Buka kamera ponsel" style={styles.messageBtn} onPress={() => fileInputRef.current?.click()} />}
             <Button title="Coba lagi" variant="outline" style={styles.messageBtn} onPress={() => initWebCamera()} />
           </View>
         ) : (
@@ -388,7 +407,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
             <View style={styles.controls}>
               <View style={styles.sideControl}>
                 {/* Cadangan bila kamera di halaman web lambat */}
-                {Platform.OS === 'web' && !webError && (
+                {Platform.OS === 'web' && !webError && !faceScan && (
                   <TouchableOpacity
                     activeOpacity={0.8}
                     style={styles.sideBtn}

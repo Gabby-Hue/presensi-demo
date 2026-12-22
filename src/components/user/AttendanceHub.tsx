@@ -82,6 +82,7 @@ interface AttendanceHubProps {
     photoUrl?: string;
     documentUrl?: string;
     workDate?: string;
+    face?: number[];
   }) => Promise<void>;
   onLogout: () => void;
   onUpdateUser?: (updated: UserProfile) => void;
@@ -917,7 +918,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     }
   };
 
-  const handleConfirmPhotoSubmit = async (photoUri: string) => {
+  const handleConfirmPhotoSubmit = async (photoUri: string, face?: number[]) => {
     setSubmitting(true);
     try {
       // 1. Upload swafoto ke Storage dulu -> dapat URL publik.
@@ -965,6 +966,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
           reason: finalReason,
           photoUrl: publicPhotoUrl,
           workDate: todayStr,
+          face,
         });
         setReason('');
       }
@@ -1735,6 +1737,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
           setPendingLeaveData(null);
         }}
         onConfirmPhoto={handleConfirmPhotoSubmit}
+        faceScan={!pendingLeaveData && user.role === 'employee' && !!user.companyAddons?.includes('face')}
         attendanceTypeLabel={`Absen ${mode}, ${place === 'kantor' ? (nearestOffice?.officeName || 'kantor') : 'di luar kantor'}`}
         stamp={{
           title: mode === 'masuk' ? 'Masuk' : 'Pulang',

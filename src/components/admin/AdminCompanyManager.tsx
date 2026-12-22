@@ -8,7 +8,7 @@ import { Text, TextInput } from '../ui/Text';
 import { IconButton } from '../ui/IconButton';
 import { PasswordInput } from '../ui/PasswordInput';
 import { AttendanceService } from '../../services/attendanceService';
-import { UserProfile } from '../../types/attendance';
+import { Company, Plan, UserProfile } from '../../types/attendance';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -18,21 +18,39 @@ import { colors, fontSize, radius, spacing, touch } from '../../theme';
 import { select, succeed, fail } from '../../services/feedbackService';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { t } from '../../i18n';
+import { BillingCompany, BillingService, activeStatus, tanggal } from '../../services/billingService';
+import { AdminTrialImport } from './AdminTrialImport';
 
 interface AdminCompanyManagerProps {
   currentAdmin: UserProfile;
   users: UserProfile[];
   onChanged: () => void;
+  /** Superadmin: tampilkan daftar PT atau daftar admin saja. */
+  section?: 'companies' | 'admins';
 }
 
 export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
   currentAdmin,
   users,
   onChanged,
+  section,
 }) => {
+  const showCompanies = section !== 'admins';
+  const showAdmins = section !== 'companies';
   const isSuper = currentAdmin.role === 'superadmin';
-  const [companies, setCompanies] = useState<{ id: string; name: string }[]>([]);
+  const [companies, setCompanies] = useState<Company[]>([]);
+  const [plans, setPlans] = useState<Plan[]>([]);
   const [name, setName] = useState('');
+  const [newPlan, setNewPlan] = useState('starter');
+
+  // Atur paket PT
+  const [planTarget, setPlanTarget] = useState<Company | null>(null);
+  const [pCode, setPCode] = useState('starter');
+  const [pExtra, setPExtra] = useState('0');
+  const [pPayroll, setPPayroll] = useState(false);
+  const [pFace, setPFace] = useState(false);
+  const [pSaving, setPSaving] = useState(false);
+  const [pError, setPError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
@@ -59,14 +77,22 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
 
 
   // Hapus PT dialog
-  const [deleteCompanyTarget, setDeleteCompanyTarget] = useState<{ id: string; name: string } | null>(null);
+  const [deleteCompanyTarget, setDeleteCompanyTarget] = useState<Company | null>(null);
   const [deleteCompanySaving, setDeleteCompanySaving] = useState(false);
 
   // Hapus admin dialog
   const [deleteAdminTarget, setDeleteAdminTarget] = useState<UserProfile | null>(null);
   const [deleteSaving, setDeleteSaving] = useState(false);
 
+  const [billing, setBilling] = useState<Record<string, BillingCompany>>({});
+  const [bBusy, setBBusy] = useState(false);
+  const loadBilling = () =>
+    BillingService.load()
+      .then((d) => setBilling(Object.fromEntries(d.companies.map((c) => [c.id, c]))))
+      .catch(() => {});
+
   const reload = async () => {
+    loadBilling();
     const list = await AttendanceService.getCompanies();
     setCompanies(list);
     if (!aCompany && list.length > 0) setACompany(list[0].id);
@@ -74,6 +100,7 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
 
   useEffect(() => {
     reload();
+    AttendanceService.getPlans().then(setPlans);
   }, []);
 
   useEffect(() => {
@@ -96,7 +123,7 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
       return;
     }
     setSaving(true);
-    const res = await AttendanceService.createCompany(name.trim());
+    const res = await AttendanceService.createCompany(name.trim(), newPlan);
     setSaving(false);
     if (!res.success) {
       fail();
@@ -202,12 +229,79 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
     }
   };
 
+  const openPlan = (c: Company) => {
+    select();
+    setPlanTarget(c);
+    setPCode(c.planCode);
+    setPExtra(String(c.extraUsers));
+    setPPayroll(c.addons.includes('payroll'));
+    setPFace(c.addons.includes('face'));
+    setPError(null);
+  };
+
+  const handleSavePlan = async () => {
+    if (!planTarget) return;
+    setPError(null);
+    if (!/^\d+$/.test(pExtra.trim())) {
+      setPError('User tambahan diisi angka, 0 kalau tidak ada.');
+      return;
+    }
+    setPSaving(true);
+    const res = await AttendanceService.updateCompanyPlan(planTarget.id, {
+      planCode: pCode,
+      extraUsers: parseInt(pExtra.trim(), 10),
+      payroll: pPayroll,
+      face: pFace,
+    });
+    setPSaving(false);
+    if (!res.success) {
+      fail();
+      setPError(res.message);
+      return;
+    }
+    succeed();
+    setOkMsg(`Paket ${planTarget.name} berhasil disimpan.`);
+    setPlanTarget(null);
+    await reload();
+    onChanged();
+  };
+
+  const billingAction = async (run: () => Promise<unknown>, ok: string) => {
+    setBBusy(true);
+    setPError(null);
+    try {
+      await run();
+      succeed();
+      setOkMsg(ok);
+      await loadBilling();
+    } catch (e: any) {
+      fail();
+      setPError(e?.message || 'Gagal.');
+    } finally {
+      setBBusy(false);
+    }
+  };
+  const targetBilling = planTarget ? billing[planTarget.id] : undefined;
+  const unpaidInvoice = targetBilling?.invoices.find((i) => i.status === 'unpaid');
+
+  const planOf = (code: string) => plans.find((pl) => pl.code === code);
+  const staffOf = (companyId: string) => users.filter((u) => (u.companyId ?? '') === companyId && u.role === 'employee').length;
+  const rupiah = (n: number) => 'Rp' + n.toLocaleString('id-ID');
+  const planOptions = plans.map((pl) => ({
+    value: pl.code,
+    label: `${pl.name}, ${pl.maxUsers} user, ${pl.maxOffices} kantor, ${rupiah(pl.pricePerUser)} per user`,
+  }));
+  const editPlan = planOf(pCode);
+  const editStaff = planTarget ? staffOf(planTarget.id) : 0;
+  const editQuota = (editPlan?.maxUsers ?? 0) + (/^\d+$/.test(pExtra.trim()) ? parseInt(pExtra.trim(), 10) : 0);
+
   const admins = users.filter((u) => u.role === 'admin');
   const companyFormOpen = showAddCompany || companies.length === 0;
   const adminFormOpen = showAddAdmin || (admins.length === 0 && companies.length > 0);
 
   return (
     <View>
+      {showCompanies && (
       <Card
         title="Daftar PT"
         subtitle="Data karyawan, lokasi kantor, dan presensi tiap PT terpisah."
@@ -226,6 +320,14 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
                 onSubmitEditing={handleCreateCompany}
                 accessibilityLabel="Nama PT baru"
               />
+              <SelectDropdown
+                options={planOptions}
+                value={newPlan}
+                onChange={setNewPlan}
+                placeholder="Pilih paket"
+                accessibilityLabel="Paket PT baru"
+                style={styles.addInput}
+              />
               <Button title="Simpan" fullWidth={false} loading={saving} onPress={handleCreateCompany} />
               {companies.length > 0 && <Button title="Batal" variant="outline" fullWidth={false} onPress={() => setShowAddCompany(false)} />}
             </View>
@@ -235,14 +337,27 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
           <Text style={styles.muted}>Belum ada PT.</Text>
         ) : (
           companies.map((c) => {
-            const staff = users.filter((u) => (u.companyId ?? '') === c.id && u.role === 'employee').length;
+            const staff = staffOf(c.id);
             const adm = admins.filter((u) => (u.companyId ?? '') === c.id).length;
+            const plan = planOf(c.planCode);
+            const quota = (plan?.maxUsers ?? 0) + c.extraUsers;
+            const over = !!plan && (staff > quota || c.officeCount > plan.maxOffices);
             return (
               <View key={c.id} style={styles.row}>
                 <View style={styles.rowMain}>
                   <Text style={styles.rowTitle}>{c.name}</Text>
-                  <Text style={styles.muted}>{adm} admin, {staff} karyawan</Text>
+                  {plan && (
+                    <Text style={over ? styles.error : styles.muted}>
+                      {`Paket ${plan.name}${c.addons.includes('payroll') ? ' + Gaji' : ''}: ${staff} dari ${quota} user, ${c.officeCount} dari ${plan.maxOffices} kantor`}
+                    </Text>
+                  )}
+                  <Text style={styles.muted}>{adm} admin</Text>
+                  {(() => {
+                    const st = activeStatus(billing[c.id]?.activeUntil ?? null);
+                    return <Text style={st.tone === 'bad' ? styles.error : st.tone === 'warn' ? styles.warn : styles.muted}>{st.text}</Text>;
+                  })()}
                 </View>
+                <IconButton icon="edit-2" label={'Atur paket ' + c.name} onPress={() => openPlan(c)} />
                 {companies.length > 1 && (
                   <IconButton icon="trash-2" danger label={'Hapus ' + c.name} onPress={() => { select(); setDeleteCompanyTarget(c); }} />
                 )}
@@ -251,7 +366,11 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
           })
         )}
       </Card>
+      )}
 
+      {showCompanies && <AdminTrialImport onImported={() => { reload(); onChanged(); }} />}
+
+      {showAdmins && (
       <Card
         title="Admin PT"
         subtitle="Setiap admin hanya bisa membuka data PT yang dipegangnya."
@@ -328,6 +447,7 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
           </View>
         ))}
       </Card>
+      )}
 
       {/* DIALOG RESET PASSWORD ADMIN */}
       <Modal visible={!!resetAdminTarget} onClose={() => setResetAdminTarget(null)} title="Ganti kata sandi admin">
@@ -344,6 +464,73 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
             disabled={newPassword.length < 6}
             style={styles.btnFlex}
           />
+        </View>
+      </Modal>
+
+      {/* ATUR PAKET PT */}
+      <Modal visible={!!planTarget} onClose={() => setPlanTarget(null)} title={'Paket ' + (planTarget?.name || '')}>
+        <View style={styles.planFields}>
+          <View>
+            <Text style={styles.label}>Paket</Text>
+            <SelectDropdown options={planOptions} value={pCode} onChange={setPCode} placeholder="Pilih paket" accessibilityLabel="Paket" />
+          </View>
+          <View>
+            <Text style={styles.label}>User tambahan di atas kuota paket</Text>
+            <TextInput style={styles.input} value={pExtra} onChangeText={setPExtra} keyboardType="number-pad" placeholder="0" placeholderTextColor={colors.muted} accessibilityLabel="User tambahan" />
+          </View>
+          <View>
+            <Text style={styles.label}>Add-on gaji</Text>
+            <SelectDropdown
+              options={[{ value: 'off', label: 'Tidak aktif' }, { value: 'on', label: 'Aktif' }]}
+              value={pPayroll ? 'on' : 'off'}
+              onChange={(v) => setPPayroll(v === 'on')}
+              accessibilityLabel="Add-on gaji"
+            />
+          </View>
+          <View>
+            <Text style={styles.label}>Absen wajah (menggantikan kunci perangkat)</Text>
+            <SelectDropdown
+              options={[{ value: 'off', label: 'Tidak aktif' }, { value: 'on', label: 'Aktif' }]}
+              value={pFace ? 'on' : 'off'}
+              onChange={(v) => setPFace(v === 'on')}
+              accessibilityLabel="Absen wajah"
+            />
+          </View>
+        </View>
+        {editPlan && (
+          <Text style={editStaff > editQuota || (planTarget?.officeCount ?? 0) > editPlan.maxOffices ? styles.error : styles.body}>
+            {`Terpakai ${editStaff} dari ${editQuota} user dan ${planTarget?.officeCount ?? 0} dari ${editPlan.maxOffices} kantor. Tagihan ${editStaff} user x ${rupiah(editPlan.pricePerUser)} = ${rupiah(editStaff * editPlan.pricePerUser)} per bulan, belum termasuk add-on.`}
+          </Text>
+        )}
+        <View style={styles.billBox}>
+          <Text style={styles.label}>Masa aktif dan tagihan</Text>
+          <Text style={styles.muted}>{activeStatus(targetBilling?.activeUntil ?? null).text}</Text>
+          {unpaidInvoice ? (
+            <>
+              <Text style={styles.muted}>
+                {`Belum dibayar: INV-${String(unpaidInvoice.id).padStart(4, '0')}, ${tanggal(unpaidInvoice.periodStart)} - ${tanggal(unpaidInvoice.periodEnd)}, ${rupiah(unpaidInvoice.amount)}`}
+              </Text>
+              <Button
+                title="Tandai lunas"
+                fullWidth={false}
+                loading={bBusy}
+                onPress={() => billingAction(() => BillingService.markPaid(unpaidInvoice.id), 'Tagihan lunas, masa aktif diperpanjang.')}
+              />
+            </>
+          ) : (
+            <Button
+              title="Buat tagihan bulan berikutnya"
+              variant="outline"
+              fullWidth={false}
+              loading={bBusy}
+              onPress={() => planTarget && billingAction(() => BillingService.createInvoice(planTarget.id), 'Tagihan dibuat. Simpan perubahan paket dulu bila ada, sebelum membuat tagihan.')}
+            />
+          )}
+        </View>
+        {pError && <Text style={styles.error}>{pError}</Text>}
+        <View style={[styles.btnRow, styles.modalBtns]}>
+          <Button title="Batal" variant="outline" fullWidth={false} onPress={() => setPlanTarget(null)} style={styles.btnFlex} />
+          <Button title="Simpan paket" fullWidth={false} loading={pSaving} onPress={handleSavePlan} style={styles.btnFlex} />
         </View>
       </Modal>
 
@@ -397,6 +584,8 @@ const styles = StyleSheet.create({
   muted: { fontSize: fontSize.sm, color: colors.muted },
   body: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22, marginBottom: spacing.lg },
   error: { fontSize: fontSize.sm, color: colors.dangerInk, lineHeight: 22 },
+  warn: { fontSize: fontSize.sm, color: colors.warningInk },
+  billBox: { gap: spacing.xs, paddingTop: spacing.md, marginBottom: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, alignItems: 'flex-start' },
   label: { fontSize: fontSize.sm, fontWeight: '500', color: colors.ink, marginBottom: spacing.xs },
   input: {
     minHeight: touch.inputMinHeight, borderWidth: 1, borderColor: colors.muted, borderRadius: radius.md,
@@ -409,6 +598,7 @@ const styles = StyleSheet.create({
   field: { flexGrow: 1, flexShrink: 1, flexBasis: 380, minWidth: 0 },
   btnRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
   modalBtns: { marginTop: spacing.lg },
+  planFields: { gap: spacing.md, marginBottom: spacing.md, zIndex: 10 },
   btnFlex: { flexGrow: 1 },
   row: {
     flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.lg,
