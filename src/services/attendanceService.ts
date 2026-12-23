@@ -1,3 +1,4 @@
+import { SAMPLE_EMAIL } from '../utils/setup';
 import { SHIFT_COLOR_KEYS } from '../utils/shifts';
 import { supabase, signUpClient } from '../lib/supabase';
 import {
@@ -1125,6 +1126,8 @@ export class AttendanceService {
     endDate?: string;
     limit?: number;
     companyId?: string;
+    /** Hanya izin, sakit, telat, dan lembur. */
+    leaveOnly?: boolean;
     /** Lempar error alih-alih mengembalikan daftar kosong (payroll: kosong berarti semua alpa). */
     strict?: boolean;
   }): Promise<AttendanceRecord[]> {
@@ -1133,6 +1136,7 @@ export class AttendanceService {
       if (params?.companyId) {
         query = query.eq('company_id', params.companyId);
       }
+      if (params?.leaveOnly) query = query.eq('session_type', 'izin_sakit');
       if (params?.month) {
         query = query.gte('date', `${params.month}-01`).lte('date', `${params.month}-31`);
       }
@@ -1162,6 +1166,17 @@ export class AttendanceService {
       console.warn('getAllAttendances gagal', e);
     }
     return [];
+  }
+
+  /** Untuk panduan langkah awal. null bila gagal dimuat. */
+  static async getSetupFacts(companyId: string): Promise<{ department: boolean; attendance: boolean } | null> {
+    const [dept, att] = await Promise.all([
+      supabase.from('departments').select('id').eq('company_id', companyId).limit(1),
+      supabase.from('attendances').select('id').eq('company_id', companyId).eq('session_type', 'masuk')
+        .or(`user_email.is.null,user_email.not.like.*${SAMPLE_EMAIL}`).limit(1),
+    ]);
+    if (dept.error || att.error) return null;
+    return { department: dept.data.length > 0, attendance: att.data.length > 0 };
   }
 
   static async getDepartments(companyId?: string): Promise<string[]> {

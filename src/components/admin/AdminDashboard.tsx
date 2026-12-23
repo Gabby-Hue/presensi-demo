@@ -36,6 +36,8 @@ import { NotificationBell } from '../ui/NotificationBell';
 import { PushPrompt } from '../ui/PushPrompt';
 import { AdminSwapApprovals } from './AdminSwapApprovals';
 import { AdminInsights } from './AdminInsights';
+import { SetupGuide, useSetup } from './SetupGuide';
+import { useLeaveBalance } from './useLeaveBalance';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { succeed, fail, select, tap } from '../../services/feedbackService';
 import { Feather } from '@expo/vector-icons';
@@ -116,9 +118,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [activeTab, setActiveTab] = useTab<TabKey>(isSuper ? 'overview' : 'monitoring', visibleTabs.map((t) => t.key));
   // Daftar karyawan selalu memuat admin sendiri, jadi terisi berarti data sudah termuat.
   const loaded = users.length > 0;
-  useEffect(() => {
-    if (loaded && hasNoOffices) setActiveTab('geofence');
-  }, [loaded]);
+  const setup = useSetup(loaded && !isSuper, currentAdmin.companyId, users, officeList);
+  const setupLeft = setup ? Object.values(setup).filter((d) => !d).length : 0;
   const [companiesList, setCompaniesList] = useState<Company[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   // Pengingat bayar untuk admin PT: mulai 7 hari sebelum masa aktif habis.
@@ -129,6 +130,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const billing = activeUntil ? activeStatus(activeUntil) : null;
   const [selectedRecord, setSelectedRecord] = useState<AttendanceRecord | null>(null);
   const [recapEmployee, setRecapEmployee] = useState<UserProfile | null>(null);
+  const leaveText = useLeaveBalance(
+    !isSuper && (activeTab === 'employees' || activeTab === 'approval' || !!selectedRecord || !!recapEmployee),
+    currentAdmin.companyId,
+    users,
+    pendingApprovals.map((r) => r.id).join() + (selectedRecord?.id ?? '')
+  );
   const [reviewing, setReviewing] = useState(false);
   const [showLogoutDialog, setShowLogoutDialog] = useState(false);
   const { width } = useWindowDimensions();
@@ -163,6 +170,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const employees = users.filter((u) => u.role === 'employee');
 
   const totalEmployees = employees.length;
+  // PT baru: cukup panduannya, tanpa grafik dan daftar kosong
+  const emptyPt = setupLeft > 0 && totalEmployees === 0;
 
   // Filter presensi hari ini khusus untuk karyawan (bukan admin)
   const employeeIds = new Set(employees.map((e) => e.id));
@@ -286,7 +295,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </View>
         </View>
       )}
-      {hasNoOffices && (
+      {setupLeft > 0 && ['geofence', 'departments', 'employees'].includes(activeTab) && (
+        <TouchableOpacity onPress={() => openTab('monitoring')} style={[styles.textBtn, styles.guideLink]} accessibilityRole="button">
+          <Feather name="arrow-left" size={18} color={colors.primaryDark} />
+          <Text style={styles.textBtnLabel}>Kembali ke langkah awal, {setupLeft} belum selesai</Text>
+        </TouchableOpacity>
+      )}
+      {setup && setupLeft > 0 && activeTab === 'monitoring' && <SetupGuide done={setup} onOpen={openTab} />}
+      {hasNoOffices && !(setup && activeTab === 'monitoring') && (
         <View style={styles.notice} accessibilityRole="alert">
           <Feather name="alert-triangle" size={20} color={colors.warningInk} />
           <View style={{ flex: 1 }}>
@@ -296,7 +312,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </View>
       )}
 
-      {activeTab === 'monitoring' && (
+      {activeTab === 'monitoring' && !emptyPt && (
         <DaySummary
           present={presentCount}
           leave={izinSakitCount}
@@ -383,7 +399,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       )}
 
       {/* 1B. HARI INI: ADMIN CABANG */}
-      {activeTab === 'monitoring' && !isSuper && (
+      {activeTab === 'monitoring' && !isSuper && !emptyPt && (
         <>
           <AttendanceFeed
             attendances={todayAttendances}
@@ -468,6 +484,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           users={users}
           onChanged={onRefreshUsers}
           onSelectEmployee={(u) => setRecapEmployee(u)}
+          leaveText={leaveText}
         />
       )}
 
@@ -476,6 +493,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <>
           <AdminApprovalQueue
             requests={pendingApprovals}
+            leaveText={leaveText}
             users={users}
             onApproveMany={handleApproveMany}
             processing={reviewing}
@@ -639,6 +657,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         visible={!!selectedRecord}
         onClose={() => setSelectedRecord(null)}
         record={selectedRecord}
+        leaveText={leaveText}
         onApprove={(note) => handleReview('approved', note)}
         onReject={(note) => handleReview('rejected', note)}
         onCancelLeave={(note, full) => handleCancelLeave(note, full)}
@@ -649,6 +668,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       <AdminEmployeeRecap
         visible={!!recapEmployee}
         employee={recapEmployee}
+        leaveText={leaveText}
         onClose={() => setRecapEmployee(null)}
       />
 
@@ -715,6 +735,7 @@ const styles = StyleSheet.create({
   noticeText: { fontSize: fontSize.sm, color: colors.ink, marginTop: 2, lineHeight: 22 },
 
   textBtn: { minHeight: 44, justifyContent: 'center' },
+  guideLink: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: spacing.sm, marginBottom: spacing.sm },
   textBtnLabel: { fontSize: fontSize.sm, fontWeight: '600', color: colors.primaryDark },
   muted: { fontSize: fontSize.xs, color: colors.muted, lineHeight: 19 },
   rowTitle: { fontSize: fontSize.sm, fontWeight: '600', color: colors.ink, marginBottom: 2 },

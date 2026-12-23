@@ -77,6 +77,8 @@ interface LeaveRequestFormProps {
   loading?: boolean;
   /** Kuota cuti tahunan & yang sudah terpakai (termasuk pengajuan menunggu). */
   leaveQuota?: number;
+  /** "Sisa cuti 8/12 hari" */
+  leaveText: string;
   leaveUsedFor?: (year: number) => number;
   /** Libur menurut jadwal karyawan (tidak memotong kuota). */
   isOff?: (date: string) => boolean;
@@ -89,10 +91,10 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
   onBack,
   loading = false,
   leaveQuota,
+  leaveText,
   leaveUsedFor = () => 0,
   isOff,
 }) => {
-  const leaveUsed = leaveUsedFor(Number(todayWIB().slice(0, 4)));
   const today = todayWIB();
   const leaveCategory = initialCategory;
   const [durationMode, setDurationMode] = useState<'full' | 'half'>('full');
@@ -418,7 +420,7 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
         </View>
         {leaveCategory === 'izin' && leaveQuota != null && (
           <Text style={styles.subtitle}>
-            Sisa cuti tahun ini {Math.max(0, leaveQuota - leaveUsed)} dari {leaveQuota} hari.
+            {leaveText}
           </Text>
         )}
 

@@ -10,7 +10,7 @@ const out = mkdtempSync(join(tmpdir(), 'shifts-'));
 execSync(`npx tsc src/utils/payroll.ts src/utils/monthDays.ts src/utils/period.ts --ignoreConfig --outDir "${out}" --rootDir src --module commonjs --target es2022 --skipLibCheck --ignoreDeprecations 6.0`, { stdio: 'inherit' });
 const req = createRequire(import.meta.url);
 const { OFF, shiftIdFor, swapOverrides, weekPattern, shiftColorMap } = req(join(out, 'utils/shifts.js'));
-const { terbilang, DEFAULT_BPJS, buildPayroll, calcBpjs, calcPay, payLines, rupiah, countLeaveDays, scheduleFor } = req(join(out, 'utils/payroll.js'));
+const { terbilang, DEFAULT_BPJS, buildPayroll, leaveBalance, calcBpjs, calcPay, payLines, rupiah, countLeaveDays, scheduleFor } = req(join(out, 'utils/payroll.js'));
 
 const shifts = [
   { id: 'a', department: 'M', name: 'Pagi', startTime: '06:00', endTime: '14:00', lateDeadline: '06:30' },
@@ -61,6 +61,13 @@ assert.equal(scheduleFor({}, '2026-12-07', shifts, hq).late, '08:10');
 assert.equal(scheduleFor({}, '2026-12-08', shifts, hq).late, '09:15');
 const lateRow = buildPayroll([{ id: 'k', role: 'employee', fullName: 'K' }], [inAt('2026-12-07'), inAt('2026-12-08')], [], [hq], '2026-12', '2026-12-09')[0];
 assert.deepEqual([lateRow.terlambat, lateRow.menitTerlambat], [1, 20]);
+
+// Sisa cuti: menunggu ikut dihitung, ditolak, sakit, dan libur tidak; izin Januari memotong tahun depan
+const cuti = (date, status, reason, endDate = date) => ({ userId: 'k', type: 'izin_sakit', sessionType: 'izin_sakit', date, startDate: date, endDate, approvalStatus: status, reason });
+const cutiRows = [cuti('2026-12-07', 'approved', '[IZIN] a'), cuti('2026-12-08', 'pending', '[IZIN - SETENGAH HARI (PAGI)] b'), cuti('2026-12-09', 'rejected', '[IZIN] c'), cuti('2026-12-10', 'approved', '[SAKIT] d'), cuti('2026-12-31', 'approved', '[IZIN] e', '2027-01-04')];
+const weekend = (d) => [0, 6].includes(new Date(d).getUTCDay());
+assert.equal(leaveBalance({ id: 'k' }, cutiRows, 2026, weekend), '9,5/12 hari');
+assert.equal(leaveBalance({ id: 'k', leaveQuota: 1 }, cutiRows, 2027, weekend), '0/1 hari');
 
 // Lembur di hari libur dengan pengajuan disetujui: pakai jam pengajuan (3), bukan 3 + 8
 const rec = (x) => ({ userId: 'u', approvalStatus: 'approved', date: '2026-12-02', ...x });

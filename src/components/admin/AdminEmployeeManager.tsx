@@ -25,6 +25,7 @@ import { DAY_LABELS, OFF, weekPattern } from '../../utils/shifts';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { WorkShift } from '../../types/attendance';
 import { t } from '../../i18n';
+import { LeaveText } from './useLeaveBalance';
 
 // Lama kerja khusus (menit). Kosong = ikut jam pulang shift / jam kantor.
 const WORK_OPTIONS = [
@@ -37,6 +38,7 @@ interface AdminEmployeeManagerProps {
   users: UserProfile[];
   onChanged: () => void;
   onSelectEmployee?: (u: UserProfile) => void;
+  leaveText: LeaveText;
 }
 
 export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
@@ -44,6 +46,7 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
   users,
   onChanged,
   onSelectEmployee,
+  leaveText,
 }) => {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -455,7 +458,7 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
             <DepartmentFilter people={employees} value={dept} onChange={setDept} />
             {shown.length > 1 && (
               <Button
-                title={`Ubah ${shown.length} sekaligus`}
+                title="Atur cuti dan jam kerja"
                 variant="outline"
                 fullWidth={false}
                 onPress={() => {
@@ -504,6 +507,7 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
                     {!item.department || item.department === 'None' ? 'Tanpa departemen' : item.department}
                   </Text>
                   <Text style={styles.muted}>{shiftInfo(item)}</Text>
+                  {leaveText(item.id) ? <Text style={styles.muted}>Sisa cuti {leaveText(item.id)}</Text> : null}
                 </TouchableOpacity>
                 <View style={styles.links}>
                   <IconButton
@@ -550,10 +554,10 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
         })}
       </Card>
 
-      <Modal visible={bulkOpen} onClose={() => setBulkOpen(false)} title={`Ubah ${shown.length} karyawan`}>
+      <Modal visible={bulkOpen} onClose={() => setBulkOpen(false)} title="Atur cuti dan jam kerja">
         <View style={styles.modalFields}>
           <Text style={styles.muted}>
-            Berlaku untuk {shown.length} karyawan yang sedang tampil{dept ? ` di ${dept}` : ''}. Isian yang dikosongkan tidak berubah.
+            Untuk {shown.length} karyawan yang tampil. Yang kosong tidak berubah.
           </Text>
           <View>
             <Text style={styles.label}>Jatah cuti per tahun (hari)</Text>
@@ -628,7 +632,7 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
               placeholder={String(DEFAULT_LEAVE_QUOTA)}
               accessibilityLabel="Jatah cuti per tahun"
             />
-            <Text style={styles.hint}>Izin mengurangi jatah cuti, sakit tidak. Izin setengah hari dihitung 0,5 hari.</Text>
+            <Text style={styles.hint}>Hanya izin yang mengurangi cuti. Setengah hari dihitung 0,5.</Text>
           </View>
           <View>
             <Text style={styles.label}>Kata sandi baru</Text>

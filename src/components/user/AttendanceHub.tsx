@@ -54,7 +54,7 @@ import { LeaderboardButton, LeaderboardModal, useLeaderboard } from './Leaderboa
 import { addMinutes } from '../../utils/time';
 import { clockWIB, zoneName } from '../../utils/rail';
 import { shortDate } from '../../utils/period';
-import { DEFAULT_LEAVE_QUOTA, leaveDaysUsed, lateMinutes, scheduleFor } from '../../utils/payroll';
+import { DEFAULT_LEAVE_QUOTA, leaveBalance, leaveDaysUsed, lateMinutes, scheduleFor } from '../../utils/payroll';
 import { getHolidayName } from '../../utils/holidays';
 import { duration } from '../../utils/monthDays';
 import { printAttendanceSlip } from '../../services/printService';
@@ -1318,15 +1318,26 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
       <Feather name="chevron-right" size={18} color={colors.primaryDark} />
     </TouchableOpacity>
   );
-  const shortcutBlock = (
-    <View style={{ marginTop: spacing.xl }}>
-      {shortcut(`Sisa cuti ${Math.max(0, leaveQuota - leaveUsedFor(Number(todayStr.slice(0, 4))))} dari ${leaveQuota} hari`, () => {
-        setLeaveCategory('izin');
-        setLeaveViewMode('list');
-        setActiveTab('izin');
-      })}
-      {hasPayroll && shortcut('Slip gaji', () => setActiveTab('slip'))}
-    </View>
+  const leaveText = `Sisa cuti ${leaveBalance(user, userHistory, Number(todayStr.slice(0, 4)), isOffDay)}`;
+  const openLeave = () => {
+    setLeaveCategory('izin');
+    setLeaveViewMode('list');
+    setActiveTab('izin');
+  };
+  // HP: di dalam kepala biru, supaya terlihat tanpa menggulir
+  const heroLink = (label: string, onPress: () => void) => (
+    <TouchableOpacity
+      activeOpacity={0.7}
+      onPress={() => {
+        select();
+        onPress();
+      }}
+      style={styles.heroLink}
+      accessibilityRole="button"
+    >
+      <Text style={styles.heroLinkText}>{label}</Text>
+      <Feather name="chevron-right" size={18} color={colors.surface} />
+    </TouchableOpacity>
   );
 
   const locationBlock = (
@@ -1432,6 +1443,12 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
                 />
               </View>
             </View>
+            {!isWide && (
+              <View style={styles.heroLinks}>
+                {heroLink(leaveText, openLeave)}
+                {hasPayroll && heroLink('Slip gaji', () => setActiveTab('slip'))}
+              </View>
+            )}
             {isWide && <View style={styles.actionPanel}>{actionBlock}</View>}
           </View>
         </View>
@@ -1439,11 +1456,15 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
         <View style={[styles.home, isWide && styles.homeWide]}>
           <View style={isWide && styles.homeMain}>
             {!isWide && actionBlock}
-            {!isWide && shortcutBlock}
             {locationBlock}
           </View>
           <View style={isWide && styles.homeSide}>
-            {isWide && shortcutBlock}
+            {isWide && (
+              <View style={{ marginTop: spacing.xl }}>
+                {shortcut(leaveText, openLeave)}
+                {hasPayroll && shortcut('Slip gaji', () => setActiveTab('slip'))}
+              </View>
+            )}
             {weekBlock}
           </View>
         </View>
@@ -1551,6 +1572,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
             onBack={isWide ? undefined : () => setLeaveViewMode('list')}
             loading={submitting}
             leaveQuota={leaveQuota}
+            leaveText={leaveText}
             leaveUsedFor={leaveUsedFor}
             isOff={isOffDay}
           />
@@ -1571,6 +1593,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
       >
         <View style={styles.pageHead}>
           <Text style={styles.pageTitle} accessibilityRole="header">Pengajuan</Text>
+          {!isWide && <Text style={styles.body}>{leaveText}</Text>}
         </View>
 
         {!isWide && (
@@ -1985,6 +2008,9 @@ const styles = StyleSheet.create({
   heroSplit: { flexDirection: 'row', alignItems: 'stretch', gap: 56 },
   heroClock: { flex: 1, minWidth: 0, justifyContent: 'space-between' },
   actionPanel: { width: 460, padding: 28, borderRadius: radius.xl, backgroundColor: colors.surface },
+  heroLinks: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md, marginTop: spacing.sm, marginBottom: -spacing.md },
+  heroLink: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44 },
+  heroLinkText: { fontSize: fontSize.sm, fontWeight: '600', color: colors.surface },
   heroTop: { flexDirection: 'row', alignItems: 'center', minHeight: 48 },
   hello: { flex: 1, minWidth: 0, fontSize: fontSize.md, fontWeight: '500', color: colors.surface },
   clock: { fontSize: fontSize.display, lineHeight: 72, fontWeight: '700', color: colors.surface, fontVariant: ['tabular-nums'], marginTop: spacing.xs },

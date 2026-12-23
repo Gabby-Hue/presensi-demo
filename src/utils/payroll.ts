@@ -112,6 +112,12 @@ export function leaveDaysUsed(records: AttendanceRecord[], userId: string, year:
   return used;
 }
 
+/** Sisa cuti setahun, "8/12 hari". Pengajuan yang masih menunggu sudah dikurangi. */
+export const leaveBalance = (user: Pick<UserProfile, 'id' | 'leaveQuota'>, records: AttendanceRecord[], year: number, isOff: (d: string) => boolean): string => {
+  const quota = user.leaveQuota ?? DEFAULT_LEAVE_QUOTA;
+  return `${String(Math.max(0, quota - leaveDaysUsed(records, user.id, year, true, isOff))).replace('.', ',')}/${quota} hari`;
+};
+
 /**
  * Cek kuota untuk rentang izin yang mungkin melewati pergantian tahun.
  * Mengembalikan pesan bila kuota salah satu tahun tidak cukup, selain itu null.

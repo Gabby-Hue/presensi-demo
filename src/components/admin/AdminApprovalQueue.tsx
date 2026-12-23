@@ -14,6 +14,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { DepartmentFilter } from '../ui/DepartmentFilter';
 import { deptName } from '../../utils/staff';
 import { requestInfo } from './LeaveDetailModal';
+import { LeaveText } from './useLeaveBalance';
 import { colors, fontSize, radius, spacing, touch } from '../../theme';
 import { select } from '../../services/feedbackService';
 import { t } from '../../i18n';
@@ -21,12 +22,13 @@ import { t } from '../../i18n';
 interface AdminApprovalQueueProps {
   requests: AttendanceRecord[];
   users: UserProfile[];
+  leaveText: LeaveText;
   onSelect: (record: AttendanceRecord) => void;
   onApproveMany: (ids: string[]) => Promise<void>;
   processing: boolean;
 }
 
-export const AdminApprovalQueue: React.FC<AdminApprovalQueueProps> = ({ requests, users, onSelect, onApproveMany, processing }) => {
+export const AdminApprovalQueue: React.FC<AdminApprovalQueueProps> = ({ requests, users, leaveText, onSelect, onApproveMany, processing }) => {
   const [dept, setDept] = useState('');
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
@@ -69,6 +71,7 @@ export const AdminApprovalQueue: React.FC<AdminApprovalQueueProps> = ({ requests
         {shown.map((item) => {
           const info = requestInfo(item);
           const on = chosen.includes(item);
+          const left = info.kind === 'izin' && leaveText(item.userId, Number((item.startDate || item.date).slice(0, 4)));
           return (
             <View key={item.id} style={styles.line}>
             {shown.length > 1 && (
@@ -93,6 +96,7 @@ export const AdminApprovalQueue: React.FC<AdminApprovalQueueProps> = ({ requests
                   {info.detail ? `, ${info.detail}` : ''}.
                 </Text>
                 {info.reason ? <Text style={styles.reason} numberOfLines={2}>Alasan: {info.reason}</Text> : null}
+                {left ? <Text style={styles.reason}>Sisa cuti {left}</Text> : null}
                 {item.documentUrl ? <Text style={styles.reason}>Ada dokumen pendukung.</Text> : null}
               </View>
               {item.photoUrl ? <Image source={{ uri: item.photoUrl }} style={styles.thumb} /> : null}

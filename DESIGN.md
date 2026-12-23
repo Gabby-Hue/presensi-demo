@@ -60,6 +60,8 @@ Status ditulis sebagai kata berwarna (`ui/Badge`, tanpa kotak). Jumlah di dalam 
 - Karyawan: Presensi, Kegiatan, Profil, Kalender, Pengajuan. Profil selalu lingkaran di tengah, di bar bawah (HP) maupun bar atas (lebar 900 ke atas).
 - Laptop memakai dua kolom dengan lebar isi 1116, bukan kolom HP yang direntangkan. Beranda: jam di kiri, panel absen di kanan. Pengajuan: daftar di kiri, form di kanan.
 - Menu admin PT dikelompokkan lewat `group` di `TABS`: Harian, Karyawan, Laporan, Pengaturan. Bar bawah HP: Hari ini, Persetujuan, Karyawan, Laporan.
+- Admin PT baru melihat `SetupGuide` di Hari ini sampai empat langkahnya selesai. Data contoh trial tidak dihitung (`utils/setup.ts`).
+- Sisa cuti selalu ditulis `Sisa cuti 8/12 hari` lewat `leaveBalance` (utils/payroll.ts). Pengajuan yang menunggu sudah dikurangi.
 - Pengajuan karyawan satu daftar untuk semua jenis, yang menunggu di atas. Jenis dipilih di dalam form.
 - Form di dalam kartu admin memakai dua kolom di laptop dan satu di HP (`flexBasis` 300), tidak dibatasi lebar sampai menyisakan ruang kosong di kanan.
 - Jam login mengikuti zona perangkat dan menyebut namanya. Jam di beranda karyawan selalu WIB, sama dengan aturan absennya.

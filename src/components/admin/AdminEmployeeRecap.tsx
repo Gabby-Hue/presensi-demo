@@ -25,14 +25,18 @@ import { Period, inPeriod, monthPeriod, periodSlug } from '../../utils/period';
 import { colors, fontSize, neoShadow, radius, spacing } from '../../theme';
 import { t } from '../../i18n';
 
+import { LeaveText } from './useLeaveBalance';
+
 interface AdminEmployeeRecapProps {
   visible: boolean;
+  leaveText?: LeaveText;
   employee: UserProfile | null;
   onClose: () => void;
 }
 
 export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
   visible,
+  leaveText,
   employee,
   onClose,
 }) => {
@@ -161,6 +165,7 @@ export const AdminEmployeeRecap: React.FC<AdminEmployeeRecapProps> = ({
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.title} accessibilityRole="header">{employee.fullName}</Text>
             <Text style={styles.sub}>{[employee.department, employee.email].filter(Boolean).join(', ')}</Text>
+            {leaveText?.(employee.id) ? <Text style={styles.sub}>Sisa cuti {leaveText(employee.id)}</Text> : null}
           </View>
           <TouchableOpacity onPress={onClose} style={styles.closeBtn} hitSlop={12} accessibilityRole="button" accessibilityLabel={t('Tutup')}>
             <Feather name="x" size={22} color={colors.ink} />

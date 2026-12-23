@@ -14,6 +14,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { colors, fontSize, radius, spacing } from '../../theme';
 import { monthLabel } from '../../utils/payroll';
 import { t } from '../../i18n';
+import { LeaveText } from './useLeaveBalance';
 
 /** '2026-12-10', '2026-12-11' -> '10 sampai 11 Desember 2026' */
 export const readableDates = (start: string, end?: string) => {
@@ -67,6 +68,7 @@ interface LeaveDetailModalProps {
   /** Aksi pencabutan izin yang sudah disetujui (admin revoke). */
   onCancelLeave?: (note?: string, full?: boolean) => Promise<void>;
   processing?: boolean;
+  leaveText?: LeaveText;
 }
 
 export const LeaveDetailModal: React.FC<LeaveDetailModalProps> = ({
@@ -77,6 +79,7 @@ export const LeaveDetailModal: React.FC<LeaveDetailModalProps> = ({
   onReject,
   onCancelLeave,
   processing = false,
+  leaveText,
 }) => {
   const [note, setNote] = useState('');
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -88,6 +91,7 @@ export const LeaveDetailModal: React.FC<LeaveDetailModalProps> = ({
   const isRejected = record.approvalStatus === 'rejected';
   const isLeave = record.type === 'izin_sakit' || record.sessionType === 'izin_sakit';
   const info = requestInfo(record);
+  const left = isLeave && info.kind === 'izin' && leaveText?.(record.userId, Number((record.startDate || record.date).slice(0, 4)));
   const cancelLabel = (isPending ? 'Hapus ' : 'Cabut ') + (record.reason?.includes('[LEMBUR]') ? 'lembur' : 'izin');
   const showPendingActions = isPending && (onApprove || onReject);
   const showApprovedActions = isApproved && isLeave && (onCancelLeave || onReject);
@@ -136,6 +140,12 @@ export const LeaveDetailModal: React.FC<LeaveDetailModalProps> = ({
           <Text style={styles.value}>{info.dates}</Text>
           {info.detail ? <Text style={styles.value}>{capital(info.detail)}</Text> : null}
         </Row>
+        {left ? (
+          <Row label="Sisa cuti">
+            <Text style={styles.value}>{left}</Text>
+            {!isRejected && <Text style={styles.value}>Izin ini sudah dikurangi</Text>}
+          </Row>
+        ) : null}
         <Row label={isLeave ? 'Dikirim pukul' : 'Jam absen'}>
           <Text style={styles.value}>
             {new Date(record.clockInTime).toLocaleTimeString('id-ID', {

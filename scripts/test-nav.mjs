@@ -26,18 +26,20 @@ const today = new Date(Date.now() + 7 * 36e5).toISOString().slice(0, 10);
 // Budi absen 08:30 di tanggal 1-7 (hari kerja), saat batas telat masih 08:10. Hari ini batasnya 09:15.
 const lateDay = [1, 2, 3, 4, 5, 6, 7].map((d) => today.slice(0, 8) + '0' + d).find((d) => ![0, 6].includes(new Date(d).getUTCDay()));
 const ask = (id, user_id, user_name, status, reason, approval_status) => ({ id, user_id, user_name, company_id: C, date: today, start_date: today, end_date: today, type: 'izin_sakit', session_type: 'izin_sakit', status, reason, approval_status, clock_in_time: now, created_at: new Date(Date.now() - 36e5 * Number(id.slice(1))).toISOString() });
+const nextYear = Number(today.slice(0, 4)) + 1;
+const janDay = [11, 12, 13].map((d) => `${nextYear}-01-${d}`).find((d) => ![0, 6].includes(new Date(d).getUTCDay()));
 const TABLES = {
-  attendances: [ask('q1', 'e1', 'Budi Uji', 'izin', '[LEMBUR] stok', 'approved'), ask('q2', 'e1', 'Budi Uji', 'sakit', '[SAKIT] demam', 'pending'), ask('q3', 'e2', 'Citra Uji', 'izin', '[IZIN] keluarga', 'pending'), ...[['masuk', 'T01:30:00Z'], ['pulang', 'T10:00:00Z']].map(([session_type, jam]) => ({ id: session_type, user_id: 'e1', user_name: 'Budi Uji', company_id: C, date: lateDay, type: 'luring', session_type, status: 'hadir', approval_status: 'approved', clock_in_time: lateDay + jam, office_name: 'Kantor', created_at: lateDay + jam }))],
+  attendances: [{ ...ask('q4', 'e1', 'Budi Uji', 'izin', '[IZIN] acara', 'pending'), date: janDay, start_date: janDay, end_date: janDay }, ask('q1', 'e1', 'Budi Uji', 'izin', '[LEMBUR] stok', 'approved'), ask('q2', 'e1', 'Budi Uji', 'sakit', '[SAKIT] demam', 'pending'), ask('q3', 'e2', 'Citra Uji', 'izin', '[IZIN] keluarga', 'pending'), ...[['masuk', 'T01:30:00Z'], ['pulang', 'T10:00:00Z']].map(([session_type, jam]) => ({ id: session_type, user_id: 'e1', user_name: 'Budi Uji', company_id: C, date: lateDay, type: 'luring', session_type, status: 'hadir', approval_status: 'approved', clock_in_time: lateDay + jam, office_name: 'Kantor', created_at: lateDay + jam }))],
   office_settings: [{ id: 'o1', company_id: C, office_name: 'Kantor', latitude: -7.2, longitude: 112.6, radius_meters: 150, work_start_time: '09:00', work_end_time: '18:00', late_deadline: '09:15', updated_at: now,
     companies: { office_hours_history: [{ before: today, offices: [{ id: 'o1', work_start_time: '07:50', work_end_time: '17:00', late_deadline: '08:10' }] }] } }],
 };
 
 const browser = await puppeteer.launch({ executablePath: browserPath, headless: true, args: ['--host-resolver-rules=MAP *.supabase.co 127.0.0.1:9'] });
-async function open(me, { width = 390, hash = '', delay = 0 } = {}) {
+async function open(me, { width = 390, hash = '', delay = 0, fresh = false } = {}) {
   const ctx = await browser.createBrowserContext();
   const page = await ctx.newPage();
   await page.setViewport({ width, height: 844 });
-  const state = { offline: false, delay };
+  const state = { offline: false, delay, fresh };
   page.errors = [];
   // Pustaka peta dari CDN diblokir di tes ini
   page.on('pageerror', (e) => e.message !== 'L is not defined' && page.errors.push(e.message));
@@ -51,6 +53,9 @@ async function open(me, { width = 390, hash = '', delay = 0 } = {}) {
     const table = u.pathname.split('/').pop();
     let rows = TABLES[table] || [];
     if (table === 'profiles') rows = u.searchParams.get('id') ? [people[me]] : Object.values(people);
+    if (table === 'departments') rows = [{ id: 'd1', name: 'Ops', company_id: C }];
+    if (state.fresh && table !== 'profiles') rows = [];
+    if (state.fresh && table === 'profiles' && !u.searchParams.get('id')) rows = [people.a1];
     if (table === 'notifications') rows = me === 'a1' ? [note('n1', 'leave_new', 'Pengajuan izin baru')] : [note('n2', 'payslip', 'Slip gaji sudah terbit'), note('n3', 'leave_decided', 'Pengajuan lembur disetujui')];
     if (table === 'user') rows = [{ id: me, aud: 'authenticated', email: me + '@x.id' }];
     const one = (r.headers().accept || '').includes('pgrst.object') || table === 'user';
@@ -138,15 +143,15 @@ const cases = {
   },
   async 'karyawan: pintasan cuti dan slip'() {
     const p = await open('e1');
-    await p.until('Sisa cuti 12 dari 12 hari'); await p.page.evaluate(() => document.fonts.ready); await wait(800); await p.shot('beranda');
-    await p.tap('Sisa cuti 12 dari 12 hari'); assert.equal(await p.hashNow(), '#izin'); await p.back();
+    await p.until('Sisa cuti 12/12 hari'); await p.page.evaluate(() => document.fonts.ready); await wait(800); await p.shot('beranda');
+    await p.tap('Sisa cuti 12/12 hari'); assert.equal(await p.hashNow(), '#izin'); await p.back();
     await p.tap('Slip gaji'); assert.equal(await p.hashNow(), '#slip');
     return p;
   },
   async 'laptop karyawan'() {
     const p = await open('e1', { width: 1280 });
     await p.until('Sisa cuti'); await p.page.evaluate(() => document.fonts.ready); await wait(800); await p.shot('beranda-laptop');
-    await p.tap('Sisa cuti 12 dari 12 hari'); await p.tap('Telat'); await p.until('Kirim izin telat'); await p.shot('pengajuan-laptop');
+    await p.tap('Sisa cuti 12/12 hari'); await p.tap('Telat'); await p.until('Kirim izin telat'); await p.shot('pengajuan-laptop');
     return p;
   },
   async 'cari nama di Persetujuan'() {
@@ -155,6 +160,29 @@ const cases = {
     await p.page.type('[aria-label="Cari nama"]', 'citra'); await p.until('Budi Uji', true); await p.until('Citra Uji'); await p.shot('cari');
     await p.page.type('[aria-label="Cari nama"]', 'x'); await p.until('Tidak ada pengajuan yang cocok');
     await p.tap('Menu'); await p.until('Pengaturan'); await p.shot('menu');
+    return p;
+  },
+  async 'panduan langkah awal PT baru'() {
+    const p = await open('a1', { fresh: true });
+    await p.until('0 dari 4 langkah selesai'); assert.equal(await p.hashNow(), '#monitoring'); await p.shot('panduan');
+    await p.tap('Coba absen'); await p.until('ketuk Absen masuk');
+    await p.tap('Isi lokasi kantor'); await p.until('Cari alamat kantor atau'); await p.tap('Isi lokasi kantor');
+    await p.until('Kembali ke langkah awal, 4 belum selesai'); assert.equal(await p.hashNow(), '#geofence'); await p.shot('panduan-kantor');
+    await p.tap('Kembali ke langkah awal, 4 belum selesai'); await p.until('0 dari 4 langkah selesai');
+    p.state.fresh = false; await p.page.reload(); await p.until('Kehadiran hari ini'); await wait(1500);
+    assert.ok(!(await p.text()).includes('Langkah awal'), 'panduan hilang setelah semua selesai');
+    return p;
+  },
+  async 'panduan di laptop'() {
+    const p = await open('a1', { fresh: true, width: 1280 });
+    await p.until('0 dari 4 langkah selesai'); await p.shot('panduan-laptop');
+    return p;
+  },
+  async 'admin melihat sisa cuti'() {
+    const p = await open('a1', { hash: 'employees' });
+    await p.until('Sisa cuti 12/12 hari'); await p.shot('cuti-karyawan');
+    await p.tap('Persetujuan'); await p.until('Sisa cuti 11/12 hari di ' + nextYear); await p.shot('cuti-daftar');
+    await p.page.evaluate(() => document.querySelector('[aria-label^="Periksa pengajuan izin Budi Uji"]').click()); await p.until('Izin ini sudah dikurangi'); await p.shot('cuti-periksa');
     return p;
   },
   async 'alamat yang bukan haknya diabaikan'() {
