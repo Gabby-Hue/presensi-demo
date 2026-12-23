@@ -2,6 +2,7 @@
 import React, { RefObject, useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { colors, radius } from '../../theme';
+import { useBack } from '../../utils/nav';
 
 const EDGE = 8;
 const GAP = 6;
@@ -16,6 +17,7 @@ interface Props {
 }
 
 export const Popover: React.FC<Props> = ({ anchor, onClose, minWidth = 0, maxWidth = Infinity, children }) => {
+  useBack(true, onClose);
   const win = useWindowDimensions();
   const [at, setAt] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [height, setHeight] = useState(0);

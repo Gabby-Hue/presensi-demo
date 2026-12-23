@@ -9,7 +9,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AttendanceRecord,
   AttendanceType,
@@ -22,9 +22,12 @@ import { disablePush } from './src/services/notificationService';
 import { initFeedback } from './src/services/feedbackService';
 import { todayWIB } from './src/utils/dates';
 import { supabase } from './src/lib/supabase';
-import { INITIAL_OFFICE_SETTINGS, INITIAL_USERS } from './src/services/mockData';
+import { checkConnection, useOnline } from './src/lib/connection';
+import { resetNav, useBack } from './src/utils/nav';
+import { INITIAL_OFFICE_SETTINGS } from './src/services/mockData';
 import { Header } from './src/components/ui/Header';
-import { colors } from './src/theme';
+import { Text } from './src/components/ui/Text';
+import { colors, fontSize, spacing } from './src/theme';
 import { useLang } from './src/i18n';
 import { LoginScreen } from './src/components/auth/LoginScreen';
 import { AdminDashboard } from './src/components/admin/AdminDashboard';
@@ -42,7 +45,15 @@ function AppContent() {
   const [userHistory, setUserHistory] = useState<AttendanceRecord[]>([]);
   const [userTodayStatus, setUserTodayStatus] = useState<AttendanceRecord | null>(null);
   const [loading, setLoading] = useState(true);
+  const [ready, setReady] = useState(false); // data pertama akun ini selesai dimuat
   const [showProfilePage, setShowProfilePage] = useState(false);
+  useBack(showProfilePage, () => setShowProfilePage(false));
+  useOnline(() => {
+    if (!currentUser) {
+      if (loading) void checkCurrentSession();
+    } else if (isAdminRole(currentUser.role)) void loadDataForRole();
+    else void reloadEmployee();
+  });
   const { width } = useWindowDimensions();
   const isAdminRole = (r?: string) => r === 'admin' || r === 'superadmin';
   // Di dashboard web admin sudah ada sidebar + topbar sendiri — header aplikasi disembunyikan
@@ -65,6 +76,7 @@ function AppContent() {
         // null = gagal dimuat (sinyal putus), jangan lempar ke layar login
         setCurrentUser((cur) => profile ?? cur);
       } else if (event === 'SIGNED_OUT') {
+        resetNav();
         setCurrentUser(null);
       }
     });
@@ -77,18 +89,18 @@ function AppContent() {
   // Reload data whenever currentUser changes
   useEffect(() => {
     if (currentUser) {
-      loadDataForRole();
-    }
+      loadDataForRole().finally(() => setReady(true));
+    } else setReady(false);
   }, [currentUser]);
 
   const checkCurrentSession = async () => {
     setLoading(true);
     try {
-      const { data } = await supabase.auth.getSession();
-      if (data.session?.user) {
-        const profile = await AttendanceService.getCurrentProfile(data.session.user.id);
-        setCurrentUser(profile);
-      }
+      const { data, error } = await supabase.auth.getSession();
+      const profile = data.session?.user ? await AttendanceService.getCurrentProfile(data.session.user.id) : null;
+      // Masih login tapi tidak ada sinyal: tunggu tersambung lagi (useOnline), jangan minta login ulang.
+      if (!profile && (data.session || error) && !(await checkConnection())) return;
+      setCurrentUser(profile);
     } catch {}
     setLoading(false);
   };
@@ -110,6 +122,9 @@ function AppContent() {
   const loadDataForRole = async () => {
     const compId = getAdminCompanyId(currentUser);
     let offices = await AttendanceService.getOfficeList(compId);
+    // Daftar akun selalu memuat admin sendiri; kosong berarti gagal dimuat, jadi data di layar dibiarkan.
+    const users = isAdminRole(currentUser?.role) ? await AttendanceService.getAllUsers(compId) : [];
+    if (isAdminRole(currentUser?.role) && users.length === 0) return;
     if (offices.length === 0 && !isAdminRole(currentUser?.role)) {
       offices = [INITIAL_OFFICE_SETTINGS];
     }
@@ -124,10 +139,6 @@ function AppContent() {
       setUserTodayStatus(today);
 
       if (isAdminRole(currentUser.role)) {
-        let users = await AttendanceService.getAllUsers(compId);
-        if (users.length === 0 && !compId) {
-          users = INITIAL_USERS;
-        }
         const attendances = await AttendanceService.getTodayAttendances(compId);
         const pending = await AttendanceService.getPendingApprovals(compId);
         setAllUsers(users);
@@ -165,6 +176,7 @@ function AppContent() {
           AttendanceService.getTodayAttendances(compId),
           AttendanceService.getPendingApprovals(compId),
         ]);
+        if (users.length === 0) return; // gagal dimuat
         setOfficeList(offices);
         if (offices.length > 0) setOfficeSettings({ ...offices[0] });
         else setOfficeSettings(null);
@@ -184,6 +196,7 @@ function AppContent() {
     // HP bisa dipakai bergantian: jangan kirim notif akun ini ke perangkat setelah keluar.
     await disablePush().catch(() => {});
     await AttendanceService.signOut();
+    resetNav();
     setCurrentUser(null);
     setShowProfilePage(false);
     setLoading(false);
@@ -221,7 +234,8 @@ function AppContent() {
     await loadDataForRole();
   };
 
-  if (loading) {
+  // Karyawan: tanpa ini beranda sempat bilang "belum absen" sebelum datanya datang. Admin memuat di dalam dashboard.
+  if (loading || (currentUser && !isAdminRole(currentUser.role) && !ready)) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={colors.primary} />
@@ -309,11 +323,23 @@ function AppContent() {
   );
 }
 
+function OfflineBar() {
+  const { top } = useSafeAreaInsets();
+  useLang();
+  if (useOnline()) return null;
+  return (
+    <View style={[styles.offline, { paddingTop: top + spacing.xs }]} accessibilityRole="alert">
+      <Text style={styles.offlineText}>Tidak ada koneksi. Absen dan perubahan belum bisa disimpan.</Text>
+    </View>
+  );
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
       {/* Android edge-to-edge tidak lagi mengecilkan layar saat keyboard muncul; padding ini berlaku untuk semua layar. */}
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <OfflineBar />
         <AppContent />
       </KeyboardAvoidingView>
     </SafeAreaProvider>
@@ -329,6 +355,8 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
+  offline: { backgroundColor: colors.warningSoft, paddingHorizontal: spacing.md, paddingBottom: spacing.xs },
+  offlineText: { fontSize: fontSize.sm, fontWeight: '500', color: colors.ink, textAlign: 'center' },
   loadingContainer: {
     flex: 1,
     backgroundColor: colors.background,

@@ -29,6 +29,7 @@ import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { CameraModal } from './CameraModal';
 import { PayslipList } from './PayslipList';
+import { useBack } from '../../utils/nav';
 
 interface ProfileScreenProps {
   user: UserProfile;
@@ -221,6 +222,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   const lang = useLang();
   const isWide = useWindowDimensions().width >= 900;
+  useBack(photoPickerModal, () => setPhotoPickerModal(false));
   const ContainerComp = isBottomSheet ? View : SafeAreaView;
   const containerProps = isBottomSheet ? { style: { flex: 1, backgroundColor: colors.surface } } : { style: styles.container, edges: ['top', 'bottom', 'left', 'right'] as any };
 

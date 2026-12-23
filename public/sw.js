@@ -25,7 +25,10 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
       for (const c of list) {
-        if ('focus' in c) return c.focus();
+        if ('focus' in c) {
+          c.postMessage({ url }); // src/utils/nav.ts membuka tab-nya
+          return c.focus();
+        }
       }
       return self.clients.openWindow(url);
     })

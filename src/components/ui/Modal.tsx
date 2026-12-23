@@ -15,6 +15,7 @@ import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, neoShadow, radius, spacing } from '../../theme';
 import { tap } from '../../services/feedbackService';
 import { t } from '../../i18n';
+import { useBack } from '../../utils/nav';
 
 interface ModalProps {
   visible: boolean;
@@ -24,6 +25,7 @@ interface ModalProps {
 }
 
 export const Modal: React.FC<ModalProps> = ({ visible, onClose, title, children }) => {
+  useBack(visible, onClose);
   return (
     <RNModal visible={visible} animationType="slide" transparent={true} onRequestClose={onClose}>
       <KeyboardAvoidingView behavior="padding" style={styles.overlay}>

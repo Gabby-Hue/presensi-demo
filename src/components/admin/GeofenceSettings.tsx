@@ -807,6 +807,7 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
                 {timeField('Jam pulang', form.workEndTime, '16:00', (v) => setForm((f) => ({ ...f, workEndTime: formatTimeInput(v) })))}
               </View>
             )}
+            {editingId && isCustomHours && <Text style={styles.fieldHint}>Jam baru berlaku mulai hari ini. Tanggal sebelumnya tidak ikut berubah.</Text>}
           </View>
 
           </View>
@@ -843,6 +844,7 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
             {timeField('Telat setelah', globalLate, '08:30', (v) => setGlobalLate(formatTimeInput(v)))}
             {timeField('Jam pulang', globalEnd, '16:00', (v) => setGlobalEnd(formatTimeInput(v)))}
           </View>
+          <Text style={[styles.fieldHint, { marginBottom: spacing.md }]}>Jam baru berlaku mulai hari ini. Tanggal sebelumnya tidak ikut berubah.</Text>
           <Button
             title="Simpan jam kerja"
             loading={savingGlobalHours}

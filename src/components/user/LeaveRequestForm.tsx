@@ -54,10 +54,18 @@ const TELAT_REASON_OPTIONS = [
   'Keperluan mendadak',
 ];
 
+const KINDS = [
+  { key: 'izin', label: 'Izin' },
+  { key: 'sakit', label: 'Sakit' },
+  { key: 'telat', label: 'Telat' },
+  { key: 'lembur', label: 'Lembur' },
+] as const;
+
 type ErrorField = 'reason' | 'time' | 'date';
 
 interface LeaveRequestFormProps {
   initialCategory?: 'izin' | 'sakit' | 'lembur' | 'telat';
+  onCategoryChange: (category: 'izin' | 'sakit' | 'lembur' | 'telat') => void;
   onSubmit: (data: {
     startDate: string;
     endDate: string;
@@ -76,6 +84,7 @@ interface LeaveRequestFormProps {
 
 export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
   initialCategory = 'izin',
+  onCategoryChange,
   onSubmit,
   onBack,
   loading = false,
@@ -85,7 +94,7 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
 }) => {
   const leaveUsed = leaveUsedFor(Number(todayWIB().slice(0, 4)));
   const today = todayWIB();
-  const [leaveCategory, setLeaveCategory] = useState<'izin' | 'sakit' | 'lembur' | 'telat'>(initialCategory);
+  const leaveCategory = initialCategory;
   const [durationMode, setDurationMode] = useState<'full' | 'half'>('full');
   const [halfDaySession, setHalfDaySession] = useState<'pagi' | 'siang'>('pagi');
   const [startDate, setStartDate] = useState(today);
@@ -387,6 +396,26 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
             ? 'Ajukan izin sakit'
             : 'Ajukan izin atau cuti'}
         </Text>
+        <View style={styles.kinds} accessibilityRole="tablist">
+          {KINDS.map(({ key, label }) => {
+            const on = key === leaveCategory;
+            return (
+              <TouchableOpacity
+                key={key}
+                disabled={loading}
+                onPress={() => {
+                  select();
+                  onCategoryChange(key);
+                }}
+                style={[styles.kind, on && styles.kindOn]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: on }}
+              >
+                <Text style={[styles.kindText, on && styles.kindTextOn]}>{label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
         {leaveCategory === 'izin' && leaveQuota != null && (
           <Text style={styles.subtitle}>
             Sisa cuti tahun ini {Math.max(0, leaveQuota - leaveUsed)} dari {leaveQuota} hari.
@@ -638,6 +667,11 @@ const styles = StyleSheet.create({
   back: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, minHeight: 44 },
   backText: { fontSize: fontSize.sm, fontWeight: '500', color: colors.primaryDark },
   title: { fontSize: fontSize.xxl, fontWeight: '600', color: colors.ink },
+  kinds: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.border, marginTop: spacing.sm, marginBottom: spacing.md },
+  kind: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: 'transparent', marginBottom: -1 },
+  kindOn: { borderBottomColor: colors.primary },
+  kindText: { fontSize: fontSize.sm, fontWeight: '500', color: colors.muted },
+  kindTextOn: { color: colors.primaryDark, fontWeight: '600' },
   subtitle: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted, marginTop: 2 },
   form: { marginTop: spacing.md, gap: spacing.xl },
 

@@ -22,12 +22,27 @@ import {
   onNewNotification,
 } from '../../services/notificationService';
 import { t } from '../../i18n';
+import { openTab } from '../../utils/nav';
 
 interface Props {
   userId: string;
   /** Warna ikon lonceng (header gelap/terang). */
   color?: string;
+  /** Dipanggil saat satu notifikasi diketuk, sebelum tab-nya dibuka. */
+  onOpen?: (n: AppNotification) => void;
 }
+
+// Sama dengan alamat di migrasi 20261228000000_notification_links.sql
+const TAB_OF: Record<string, string> = {
+  leave_new: 'approval',
+  swap_admin: 'approval',
+  leave_decided: 'izin',
+  swap_request: 'izin',
+  swap_update: 'izin',
+  payslip: 'slip',
+  remind_in: 'presensi',
+  remind_out: 'presensi',
+};
 
 const PUSH_HINT: Record<PushState, string> = {
   unsupported: 'Browser ini belum mendukung notifikasi. Notifikasi tetap tampil di daftar ini.',
@@ -46,7 +61,7 @@ const timeAgo = (iso: string) => {
   return Math.round(h / 24) + ' hari lalu';
 };
 
-export const NotificationBell: React.FC<Props> = ({ userId, color = colors.ink }) => {
+export const NotificationBell: React.FC<Props> = ({ userId, color = colors.ink, onOpen }) => {
   const [items, setItems] = useState<AppNotification[]>([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -150,13 +165,24 @@ export const NotificationBell: React.FC<Props> = ({ userId, color = colors.ink }
         ) : (
           <ScrollView style={{ maxHeight: 420 }}>
             {items.map((n) => (
-              <View key={n.id} style={[styles.item, !n.readAt && styles.itemUnread]}>
+              <TouchableOpacity
+                key={n.id}
+                style={[styles.item, !n.readAt && styles.itemUnread]}
+                disabled={!TAB_OF[n.kind]}
+                accessibilityRole="button"
+                onPress={() => {
+                  closePanel();
+                  onOpen?.(n);
+                  openTab(TAB_OF[n.kind]);
+                }}
+              >
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.itemTitle}>{n.title}</Text>
                   <Text style={styles.itemBody}>{n.body}</Text>
                   <Text style={styles.itemTime}>{timeAgo(n.createdAt)}</Text>
                 </View>
-              </View>
+                {TAB_OF[n.kind] && <Feather name="chevron-right" size={20} color={colors.muted} style={{ alignSelf: 'center' }} />}
+              </TouchableOpacity>
             ))}
           </ScrollView>
         )}

@@ -18,6 +18,7 @@ import { colors, fontFamily, fontSize, radius, spacing } from '../../theme';
 import { clockWIB } from '../../utils/rail';
 import { tap } from '../../services/feedbackService';
 import { t } from '../../i18n';
+import { useBack } from '../../utils/nav';
 import { FaceMode, scanFace } from '../../services/faceService';
 
 /** Isi stempel di bawah foto. */
@@ -306,6 +307,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
     setCapturedPhoto(null);
     onClose();
   };
+  useBack(visible, handleCloseModal);
 
   const renderGuide = () => (
     <View style={styles.guideOverlay}>

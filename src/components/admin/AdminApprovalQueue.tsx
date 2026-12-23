@@ -6,7 +6,7 @@ import {
   View,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { Text } from '../ui/Text';
+import { Text, TextInput, fieldBox } from '../ui/Text';
 import { AttendanceRecord, UserProfile } from '../../types/attendance';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -14,7 +14,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { DepartmentFilter } from '../ui/DepartmentFilter';
 import { deptName } from '../../utils/staff';
 import { requestInfo } from './LeaveDetailModal';
-import { colors, fontSize, radius, spacing } from '../../theme';
+import { colors, fontSize, radius, spacing, touch } from '../../theme';
 import { select } from '../../services/feedbackService';
 import { t } from '../../i18n';
 
@@ -28,10 +28,13 @@ interface AdminApprovalQueueProps {
 
 export const AdminApprovalQueue: React.FC<AdminApprovalQueueProps> = ({ requests, users, onSelect, onApproveMany, processing }) => {
   const [dept, setDept] = useState('');
+  const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
   const [confirm, setConfirm] = useState(false);
   const people = requests.map((r) => ({ department: users.find((u) => u.id === r.userId)?.department }));
-  const shown = requests.filter((_, i) => !dept || deptName(people[i].department) === dept);
+  const shown = requests.filter(
+    (r, i) => (!dept || deptName(people[i].department) === dept) && r.userName.toLowerCase().includes(query.trim().toLowerCase())
+  );
   // Hanya yang terlihat: pengajuan yang tersaring tidak ikut disetujui
   const chosen = shown.filter((r) => picked.includes(r.id));
   const allChosen = shown.length > 0 && chosen.length === shown.length;
@@ -48,6 +51,10 @@ export const AdminApprovalQueue: React.FC<AdminApprovalQueueProps> = ({ requests
         <Text style={styles.empty}>Tidak ada pengajuan yang menunggu. Semua sudah diproses.</Text>
       ) : (
         <>
+        <View style={styles.search} {...fieldBox}>
+          <Feather name="search" size={18} color={colors.faint} />
+          <TextInput style={styles.searchInput} value={query} onChangeText={setQuery} placeholder="Cari nama" accessibilityLabel="Cari nama" />
+        </View>
         {shown.length > 1 && (
           <View style={styles.tools}>
             <TouchableOpacity style={styles.pickAll} onPress={() => { select(); setPicked(allChosen ? [] : shown.map((r) => r.id)); }}
@@ -58,7 +65,7 @@ export const AdminApprovalQueue: React.FC<AdminApprovalQueueProps> = ({ requests
             {chosen.length > 0 && <Button title={`Setujui ${chosen.length} pengajuan`} fullWidth={false} loading={processing} onPress={() => setConfirm(true)} />}
           </View>
         )}
-        {shown.length === 0 && <Text style={styles.empty}>Tidak ada pengajuan dari departemen ini.</Text>}
+        {shown.length === 0 && <Text style={styles.empty}>{query.trim() ? 'Tidak ada pengajuan yang cocok.' : 'Tidak ada pengajuan dari departemen ini.'}</Text>}
         {shown.map((item) => {
           const info = requestInfo(item);
           const on = chosen.includes(item);
@@ -117,6 +124,11 @@ export const AdminApprovalQueue: React.FC<AdminApprovalQueueProps> = ({ requests
 
 const styles = StyleSheet.create({
   empty: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
+  search: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.inputMinHeight, marginBottom: spacing.sm,
+    borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, backgroundColor: colors.surface,
+  },
+  searchInput: { flex: 1, minWidth: 0, minHeight: 44, fontSize: fontSize.sm, color: colors.ink },
   tools: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, minHeight: 52, marginBottom: spacing.sm },
   pickAll: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 44 },
   line: { flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderTopColor: colors.border },

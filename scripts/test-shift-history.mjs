@@ -9,6 +9,8 @@ CREATE TABLE companies(id uuid primary key);
 CREATE TABLE shifts(id uuid primary key default gen_random_uuid(), company_id uuid references companies on delete cascade, department text, name text, start_time text, end_time text, late_deadline text, created_at timestamptz default now(), color text);
 CREATE TABLE profiles(id uuid primary key default gen_random_uuid(), full_name text, role text, department text, company_id uuid references companies on delete set null, avatar_url text, shift_id uuid references shifts on delete set null, shift_schedule jsonb, work_minutes int, created_at timestamptz default now(), leave_quota int default 12);
 CREATE TABLE shift_swaps(requester_id uuid, partner_id uuid, requester_shift_id uuid, partner_shift_id uuid, requester_off bool, partner_off bool, status text, swap_date date, created_at timestamptz);
+CREATE TABLE office_settings(id uuid primary key default gen_random_uuid(), company_id uuid references companies on delete set null, work_start_time text, work_end_time text, late_deadline text, updated_at timestamptz default now());
+CREATE FUNCTION public.is_superadmin() RETURNS bool LANGUAGE sql AS 'select false';
 CREATE TABLE private.national_holidays(d date);
 CREATE FUNCTION public.company_colleagues() RETURNS int LANGUAGE sql AS 'select 1';`);
 const old = readFileSync(M + '20261203180000_attendance_integrity.sql', 'utf8').replaceAll('\r', '');
@@ -43,5 +45,19 @@ h = await hist(); assert.equal(h.length, 1); assert.equal(h[0].shifts[0].start_t
 assert.equal((await plan(find(0, -1))).workday, true, 'Minggu lampau tetap kerja setelah shift dihapus'); assert.equal((await plan(find(0, 1))).workday, false);
 const S2 = (await q(`INSERT INTO shifts(company_id,start_time,end_time,late_deadline) VALUES ($1,'07:00','15:00','07:15') RETURNING id`, [C]))[0].id;
 await q('UPDATE profiles SET shift_id=$1 WHERE id=$2', [S2, U]);
+// Jam kantor
+await db.exec(readFileSync(M + '20261229000000_office_hours_history.sql', 'utf8'));
+const office = async (h) => (await q("INSERT INTO office_settings(company_id,work_start_time,work_end_time,late_deadline) VALUES ($1,$2,'17:00','08:10') RETURNING id", [C, h]))[0].id;
+const hours = async () => q('SELECT before::text, offices FROM office_hours_history');
+const o1 = await office('07:50'); assert.equal((await hours()).length, 0, 'kantor pertama: belum ada jam lama');
+await q("UPDATE office_settings SET work_start_time='09:00', updated_at=now() WHERE id=$1", [o1]);
+await q("UPDATE office_settings SET work_start_time='10:00', updated_at=now() WHERE id=$1", [o1]);
+const o2 = await office('06:00');
+await q('DELETE FROM office_settings WHERE id=$1', [o1]);
+let oh = await hours(); assert.equal(oh.length, 1); assert.equal(oh[0].before, T); assert.deepEqual(oh[0].offices.map((o) => o.work_start_time), ['07:50']);
+await q("UPDATE office_hours_history SET before = before - 5"); // seolah perubahan tadi 5 hari lalu
+await q('DELETE FROM office_settings WHERE id=$1', [o2]);
+oh = await hours(); assert.deepEqual(oh.map((h) => h.offices[0].work_start_time).sort(), ['06:00', '07:50']);
+await office('08:00');
 await q('DELETE FROM companies WHERE id=$1', [C]); assert.equal((await q('SELECT 1 FROM shifts')).length, 0, 'hapus PT tetap bisa');
 console.log('SQL OK');

@@ -127,6 +127,8 @@ export interface OfficeSettings {
   workStartTime?: string;
   workEndTime?: string;
   lateDeadline?: string;
+  /** Jam lama, urut tanggal: berlaku untuk tanggal sebelum `before`. Dibaca lewat scheduleFor. */
+  hoursHistory?: { before: string; workStartTime: string; workEndTime: string; lateDeadline: string }[];
   address?: string;
   updatedAt: string;
 }

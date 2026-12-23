@@ -2,6 +2,7 @@ import 'react-native-url-polyfill/auto';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
+import { watchConnection, watchedFetch } from './connection';
 
 export const rawSupabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
 export const rawSupabaseAnonKey =
@@ -19,7 +20,10 @@ export const isSupabaseConfigured =
 export const supabaseUrl = isSupabaseConfigured ? rawSupabaseUrl : 'https://placeholder.supabase.co';
 export const supabaseAnonKey = isSupabaseConfigured ? rawSupabaseAnonKey : 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.placeholder';
 
+watchConnection(supabaseUrl, supabaseAnonKey);
+
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  global: { fetch: watchedFetch },
   auth: {
     // Tanpa ini sesi di APK hanya di memori: harus login ulang tiap aplikasi ditutup. Web tetap localStorage.
     storage: Platform.OS === 'web' ? undefined : AsyncStorage,

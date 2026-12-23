@@ -125,6 +125,23 @@ function mapOffice(o: any): OfficeSettings {
   };
 }
 
+/** Jam lama tiap kantor. Kantor pertama adalah patokan laporan, jadi ia memakai jam patokan saat itu walau kantornya berbeda. */
+function withHoursHistory(rows: any[]): OfficeSettings[] {
+  return rows.map((o, i) => {
+    const past: any[] = o.companies?.office_hours_history || [];
+    const first = rows.findIndex((x) => x.company_id === o.company_id) === i;
+    return {
+      ...mapOffice(o),
+      hoursHistory: [...past]
+        .sort((a, b) => a.before.localeCompare(b.before))
+        .map((h) => {
+          const was = mapOffice((!first && h.offices.find((x: any) => x.id === o.id)) || h.offices[0]);
+          return { before: h.before, workStartTime: was.workStartTime!, workEndTime: was.workEndTime!, lateDeadline: was.lateDeadline! };
+        }),
+    };
+  });
+}
+
 function mapRecord(r: any): AttendanceRecord {
   const cleanDate = r.date
     ? String(r.date).slice(0, 10)
@@ -613,7 +630,7 @@ export class AttendanceService {
     try {
       let query = supabase
         .from('office_settings')
-        .select('*')
+        .select('*, companies(office_hours_history(before, offices))')
         .order('updated_at', { ascending: false });
 
       if (companyId) {
@@ -622,7 +639,7 @@ export class AttendanceService {
 
       const { data, error } = await query;
       if (!error && data) {
-        const mapped = data.map(mapOffice);
+        const mapped = withHoursHistory(data);
         if (mapped.length > 0) {
           cachedOffices = mapped;
           currentOfficeSettings = mapped[0];

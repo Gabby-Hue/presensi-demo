@@ -20,6 +20,7 @@ import { todayWIB } from '../../utils/dates';
 import { colors, fontSize, neoShadow, radius, spacing, touch } from '../../theme';
 import { select, succeed, tap } from '../../services/feedbackService';
 import { t } from '../../i18n';
+import { useBack } from '../../utils/nav';
 
 export interface AdminBackupModalProps {
   visible: boolean;
@@ -227,6 +228,7 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
     (scope === 'employee' && employeeList.find((u) => u.id === selectedEmployeeId)?.fullName) ||
     'semua karyawan';
 
+  useBack(visible, onClose);
   if (!visible) return null;
 
   return (

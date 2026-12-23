@@ -5,6 +5,7 @@ import { Feather } from '@expo/vector-icons';
 import { Text } from './Text';
 import { Button } from './Button';
 import { colors, fontSize, neoShadow, radius, spacing } from '../../theme';
+import { useBack } from '../../utils/nav';
 
 interface ConfirmDialogProps {
   visible: boolean;
@@ -30,7 +31,9 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   cancelText = 'Batal',
   variant = 'danger',
   singleButton = false,
-}) => (
+}) => {
+  useBack(visible, onClose);
+  return (
   <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
     <TouchableWithoutFeedback onPress={onClose}>
       <View style={styles.backdrop}>
@@ -45,7 +48,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       </View>
     </TouchableWithoutFeedback>
   </Modal>
-);
+  );
+};
 
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.55)', alignItems: 'center', justifyContent: 'center', padding: spacing.lg },

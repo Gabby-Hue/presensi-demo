@@ -59,9 +59,14 @@ Status ditulis sebagai kata berwarna (`ui/Badge`, tanpa kotak). Jumlah di dalam 
 
 - Karyawan: Presensi, Kegiatan, Profil, Kalender, Pengajuan. Profil selalu lingkaran di tengah, di bar bawah (HP) maupun bar atas (lebar 900 ke atas).
 - Laptop memakai dua kolom dengan lebar isi 1116, bukan kolom HP yang direntangkan. Beranda: jam di kiri, panel absen di kanan. Pengajuan: daftar di kiri, form di kanan.
+- Menu admin PT dikelompokkan lewat `group` di `TABS`: Harian, Karyawan, Laporan, Pengaturan. Bar bawah HP: Hari ini, Persetujuan, Karyawan, Laporan.
+- Pengajuan karyawan satu daftar untuk semua jenis, yang menunggu di atas. Jenis dipilih di dalam form.
 - Form di dalam kartu admin memakai dua kolom di laptop dan satu di HP (`flexBasis` 300), tidak dibatasi lebar sampai menyisakan ruang kosong di kanan.
 - Jam login mengikuti zona perangkat dan menyebut namanya. Jam di beranda karyawan selalu WIB, sama dengan aturan absennya.
 - Lonceng dan ajakan "Aktifkan notifikasi" admin cabang hanya di Hari ini.
+- Tab selalu lewat `useTab` (utils/nav.ts), supaya punya alamat dan Back bekerja. Jendela atau form yang menutupi layar memanggil `useBack`; `ui/Modal`, `ConfirmDialog`, dan `Popover` sudah.
+- Jenis notifikasi baru ditambahkan ke `TAB_OF` (ui/NotificationBell) dan ke `on_notification_insert` di database.
+- Selama data dimuat tampilkan "Memuat data...", jangan pesan kosong. Data yang gagal dimuat ulang tidak menghapus isi layar.
 
 ## Grafik
 
@@ -77,7 +82,7 @@ Status ditulis sebagai kata berwarna (`ui/Badge`, tanpa kotak). Jumlah di dalam 
 
 ## Shift dan slip gaji
 
-- Perubahan jadwal, jam shift, atau hapus shift berlaku mulai hari itu. Tanggal lampau dibaca dari `shiftHistory` lewat `scheduleFor`, jangan membaca `shiftSchedule` langsung.
+- Perubahan jadwal, jam shift, hapus shift, atau jam kantor (`hoursHistory`) berlaku mulai hari itu. Tanggal lampau dibaca dari `shiftHistory` lewat `scheduleFor`, jangan membaca `shiftSchedule` langsung.
 - Warna shift dipilih admin dari `shiftColors` dan unik dalam satu departemen. Warna tidak boleh berubah karena shift lain diubah. Merah muda hanya untuk libur.
 - Form gaji adalah slipnya: tiap angka muncul sekali, di tempat ia diisi. Urutannya pendapatan, potongan, gaji diterima. Baris tambahan tidak ada sampai admin menambahkannya.
 - Simpan menyimpan semua isian slip dan masih bisa diubah; Finalkan mengunci dan menampilkannya ke karyawan. Jangan ada tombol yang hanya menyimpan sebagian.

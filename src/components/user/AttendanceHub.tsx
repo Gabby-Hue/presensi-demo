@@ -61,6 +61,9 @@ import { printAttendanceSlip } from '../../services/printService';
 import { Feather } from '@expo/vector-icons';
 import { colors, fontSize, neoShadow, radius, spacing } from '../../theme';
 import { t } from '../../i18n';
+import { useBack, useTab } from '../../utils/nav';
+import { PayslipList } from './PayslipList';
+import { AppNotification } from '../../services/notificationService';
 
 interface AttendanceHubProps {
   user: UserProfile;
@@ -140,7 +143,7 @@ const dateRange = (item: AttendanceRecord): string => {
   return `${from} sampai ${shortDate(end)}`;
 };
 
-const plainReason = (reason: string): string => reason.replace(/\[(LEMBUR|SAKIT)\]\s*/g, '');
+const plainReason = (reason: string): string => reason.replace(/\[(IZIN|LEMBUR|SAKIT)\]\s*/g, '');
 
 type LeaveKind = 'izin' | 'sakit' | 'telat' | 'lembur';
 const leaveKind = (item: AttendanceRecord): LeaveKind =>
@@ -179,7 +182,9 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const offices = officeList;
   const hasNoOffice = offices.length === 0;
-  const [activeTab, setActiveTab] = useState<UserTabKey | 'izin'>('presensi');
+  // Slip dibuka dari notifikasi, pintasan beranda, atau Profil
+  const hasPayroll = !process.env.EXPO_PUBLIC_SANDBOX && !!user.companyAddons?.includes('payroll');
+  const [activeTab, setActiveTab] = useTab<UserTabKey | 'slip'>('presensi', ['presensi', 'kegiatan', 'profil', 'kalender', 'izin', ...(hasPayroll ? ['slip' as const] : [])]);
   const [leaveViewMode, setLeaveViewMode] = useState<'list' | 'create'>('list');
   const [mode, setMode] = useState<'masuk' | 'pulang'>('masuk');
   const [place, setPlace] = useState<'kantor' | 'luar'>('kantor');
@@ -304,7 +309,8 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   const { rows: leaderRows, history: leaderHistory, boards: leaderBoards } = useLeaderboard(user, officeList);
   const myRank = leaderRows?.find((r) => r.user.id === user.id)?.rank;
   const [showLogoutDialog, setShowLogoutDialog] = useState(false);
-  const [leaveCategoryFilter, setLeaveCategoryFilter] = useState<'izin' | 'sakit' | 'lembur' | 'telat'>('izin');
+  const [leaveCategory, setLeaveCategory] = useState<LeaveKind>('izin');
+  const [showAllLeaves, setShowAllLeaves] = useState(false);
   const [selectedLog, setSelectedLog] = useState<AttendanceRecord | null>(null);
   const [calYear, setCalYear] = useState(() => new Date().getFullYear());
   const [calMonth, setCalMonth] = useState(() => new Date().getMonth());
@@ -361,6 +367,12 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
     if (!ok) Alert.alert('Gagal memuat ulang', 'Periksa koneksi internet lalu coba lagi.');
   };
   const refreshControl = <RefreshControl refreshing={refreshing} onRefresh={handlePull} colors={[colors.primary]} tintColor={colors.primary} />;
+
+  const openNotification = (n: AppNotification) => {
+    setShowProfileDrawer(false);
+    if (n.kind === 'leave_decided') setLeaveViewMode('list');
+    void reload();
+  };
 
   const dismissToast = () => {
     if (toastTimer.current) {
@@ -429,6 +441,8 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   const firstName = user.fullName.split(' ')[0];
   const { width } = useWindowDimensions();
   const isWide = width >= 900;
+  useBack(showProfileDrawer && !isWide, () => setShowProfileDrawer(false));
+  useBack(activeTab === 'izin' && leaveViewMode === 'create' && !isWide, () => setLeaveViewMode('list'));
   const todayLabel = new Date(Date.now() + 7 * 3600e3).toLocaleDateString('id-ID', {
     timeZone: 'UTC', // sudah digeser ke WIB
     weekday: 'long',
@@ -1274,7 +1288,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
           activeOpacity={0.7}
           onPress={() => {
             select();
-            setLeaveCategoryFilter('telat');
+            setLeaveCategory('telat');
             setLeaveViewMode('create');
             setActiveTab('izin');
           }}
@@ -1286,6 +1300,33 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
         </TouchableOpacity>
       )}
     </>
+  );
+
+  const leaveQuota = user.leaveQuota ?? DEFAULT_LEAVE_QUOTA;
+  const leaveUsedFor = (year: number) => leaveDaysUsed(userHistory, user.id, year, true, isOffDay);
+  const shortcut = (label: string, onPress: () => void) => (
+    <TouchableOpacity
+      activeOpacity={0.7}
+      onPress={() => {
+        select();
+        onPress();
+      }}
+      style={[styles.link, styles.shortcut]}
+      accessibilityRole="button"
+    >
+      <Text style={styles.linkText}>{label}</Text>
+      <Feather name="chevron-right" size={18} color={colors.primaryDark} />
+    </TouchableOpacity>
+  );
+  const shortcutBlock = (
+    <View style={{ marginTop: spacing.xl }}>
+      {shortcut(`Sisa cuti ${Math.max(0, leaveQuota - leaveUsedFor(Number(todayStr.slice(0, 4))))} dari ${leaveQuota} hari`, () => {
+        setLeaveCategory('izin');
+        setLeaveViewMode('list');
+        setActiveTab('izin');
+      })}
+      {hasPayroll && shortcut('Slip gaji', () => setActiveTab('slip'))}
+    </View>
   );
 
   const locationBlock = (
@@ -1370,7 +1411,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
                 {!isWide && (
                   <>
                     <LeaderboardButton rank={myRank} onPress={() => setShowLeaderboard(true)} color={colors.surface} />
-                    <NotificationBell userId={user.id} color={colors.surface} />
+                    <NotificationBell userId={user.id} color={colors.surface} onOpen={openNotification} />
                   </>
                 )}
               </View>
@@ -1398,9 +1439,13 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
         <View style={[styles.home, isWide && styles.homeWide]}>
           <View style={isWide && styles.homeMain}>
             {!isWide && actionBlock}
+            {!isWide && shortcutBlock}
             {locationBlock}
           </View>
-          <View style={isWide && styles.homeSide}>{weekBlock}</View>
+          <View style={isWide && styles.homeSide}>
+            {isWide && shortcutBlock}
+            {weekBlock}
+          </View>
         </View>
       </ScrollView>
     </View>
@@ -1495,8 +1540,9 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   const renderIzinTab = () => {
     const form = (
           <LeaveRequestForm
-            key={`${leaveCategoryFilter}-${leaveFormRun}`}
-            initialCategory={leaveCategoryFilter}
+            key={`${leaveCategory}-${leaveFormRun}`}
+            initialCategory={leaveCategory}
+            onCategoryChange={setLeaveCategory}
             onSubmit={async (data) => {
               await handleLeaveFormSubmit(data);
               setLeaveViewMode('list');
@@ -1504,22 +1550,17 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
             }}
             onBack={isWide ? undefined : () => setLeaveViewMode('list')}
             loading={submitting}
-            leaveQuota={user.leaveQuota ?? DEFAULT_LEAVE_QUOTA}
-            leaveUsedFor={(year) => leaveDaysUsed(userHistory, user.id, year, true, isOffDay)}
+            leaveQuota={leaveQuota}
+            leaveUsedFor={leaveUsedFor}
             isOff={isOffDay}
           />
     );
     if (leaveViewMode === 'create' && !isWide) return <View style={{ flex: 1 }}>{form}</View>;
 
-    const filteredUserLeaves = userLeaves.filter((item) => leaveKind(item) === leaveCategoryFilter);
-
-    const KINDS: Array<{ key: LeaveKind; label: string; create: string; empty: string }> = [
-      { key: 'izin', label: 'Izin', create: 'Ajukan izin', empty: 'Belum ada pengajuan izin. Izin bisa sehari penuh atau setengah hari.' },
-      { key: 'sakit', label: 'Sakit', create: 'Laporkan sakit', empty: 'Belum ada laporan sakit.' },
-      { key: 'telat', label: 'Telat', create: 'Beri tahu akan telat', empty: 'Belum ada pemberitahuan telat. Pakai ini bila Anda terlambat karena keperluan mendadak.' },
-      { key: 'lembur', label: 'Lembur', create: 'Ajukan lembur', empty: 'Belum ada pengajuan lembur.' },
-    ];
-    const kind = KINDS.find((o) => o.key === leaveCategoryFilter) || KINDS[0];
+    // Yang menunggu di atas, sisanya tetap dari yang terbaru
+    const waiting = userLeaves.filter((r) => r.approvalStatus === 'pending');
+    const sorted = [...waiting, ...userLeaves.filter((r) => r.approvalStatus !== 'pending')];
+    const shownLeaves = showAllLeaves ? sorted : sorted.slice(0, Math.max(10, waiting.length));
 
     const list = (
       <ScrollView
@@ -1532,45 +1573,29 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
           <Text style={styles.pageTitle} accessibilityRole="header">Pengajuan</Text>
         </View>
 
-        <View style={styles.kinds} accessibilityRole="tablist">
-          {KINDS.map((opt) => {
-            const on = opt.key === kind.key;
-            return (
-              <TouchableOpacity
-                key={opt.key}
-                onPress={() => {
-                  select();
-                  setLeaveCategoryFilter(opt.key);
-                }}
-                style={[styles.kind, on && styles.kindOn]}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: on }}
-              >
-                <Text style={[styles.placeText, on && styles.placeTextOn]}>{opt.label}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
         {!isWide && (
           <Button
-            title={kind.create}
-            onPress={() => setLeaveViewMode('create')}
+            title="Buat pengajuan"
+            onPress={() => {
+              setLeaveCategory('izin');
+              setLeaveViewMode('create');
+            }}
             style={{ marginBottom: spacing.lg }}
           />
         )}
 
-        {filteredUserLeaves.length === 0 ? (
-          <Text style={styles.empty}>{kind.empty}</Text>
+        {sorted.length === 0 ? (
+          <Text style={styles.empty}>Belum ada pengajuan. Izin, sakit, telat, dan lembur yang Anda kirim muncul di sini.</Text>
         ) : (
           <Card>
-            {filteredUserLeaves.map((item, i) => {
-              const isTelat = leaveKind(item) === 'telat';
+            {shownLeaves.map((item, i) => {
+              const kind = leaveKind(item);
+              const isTelat = kind === 'telat';
               const title = isTelat
                 ? 'Izin telat'
-                : kind.key === 'izin' && item.reason?.includes('SETENGAH HARI')
+                : kind === 'izin' && item.reason?.includes('SETENGAH HARI')
                 ? 'Izin setengah hari'
-                : kind.label;
+                : { izin: 'Izin', sakit: 'Sakit', lembur: 'Lembur' }[kind];
               return (
                 <View key={item.id} style={[styles.request, i === 0 && styles.requestFirst]}>
                   <View style={styles.leaveHead}>
@@ -1612,6 +1637,11 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
                 </View>
               );
             })}
+            {shownLeaves.length < sorted.length && (
+              <TouchableOpacity style={styles.sectionAction} onPress={() => { select(); setShowAllLeaves(true); }} accessibilityRole="button">
+                <Text style={styles.linkText}>Lihat {sorted.length - shownLeaves.length} pengajuan lama</Text>
+              </TouchableOpacity>
+            )}
           </Card>
         )}
 
@@ -1665,7 +1695,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   const nav = (
     <BottomNavBar
       wide={isWide}
-      activeTab={activeTab}
+      activeTab={activeTab === 'slip' ? 'profil' : activeTab}
       onTabChange={(tab) => {
         setShowProfileDrawer(false);
         setActiveTab(tab);
@@ -1677,7 +1707,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
       onProfilePress={isWide ? undefined : () => setShowProfileDrawer((prev) => !prev)}
     >
       <LeaderboardButton rank={myRank} onPress={() => setShowLeaderboard(true)} color={colors.ink} />
-      <NotificationBell userId={user.id} />
+      <NotificationBell userId={user.id} onOpen={openNotification} />
     </BottomNavBar>
   );
 
@@ -1690,6 +1720,16 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
       {activeTab === 'izin' && renderIzinTab()}
 
       {activeTab === 'profil' && renderProfilTab()}
+      {activeTab === 'slip' && (
+        <ScrollView contentContainerStyle={[styles.page, isWide && styles.pageWide]}>
+          <View style={styles.pageHead}>
+            <Text style={styles.pageTitle} accessibilityRole="header">Slip gaji</Text>
+          </View>
+          <Card>
+            <PayslipList user={user} openLatest />
+          </Card>
+        </ScrollView>
+      )}
       {!isWide && nav}
 
       <LeaderboardModal
@@ -2000,6 +2040,7 @@ const styles = StyleSheet.create({
   stampNote: { fontSize: fontSize.sm, fontVariant: ['tabular-nums'] },
   stampTime: { fontSize: fontSize.lg, fontWeight: '700' },
   link: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.xs },
+  shortcut: { marginTop: 0, borderTopWidth: 1, borderTopColor: colors.border },
   linkText: { fontSize: fontSize.sm, fontWeight: '600', color: colors.primaryDark },
 
   sectionHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.xl, marginBottom: spacing.sm },
@@ -2028,9 +2069,6 @@ const styles = StyleSheet.create({
   pageTitle: { fontSize: fontSize.xxl, fontWeight: '600', color: colors.ink },
   calDetail: { marginTop: spacing.lg, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.xs },
 
-  kinds: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.border, marginBottom: spacing.lg },
-  kind: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: 'transparent', marginBottom: -1 },
-  kindOn: { borderBottomColor: colors.primary },
   request: { paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.border },
   requestFirst: { borderTopWidth: 0, paddingTop: 0 },
   requestActions: { flexDirection: 'row', gap: spacing.xl },

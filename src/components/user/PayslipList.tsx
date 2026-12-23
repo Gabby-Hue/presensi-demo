@@ -17,13 +17,16 @@ import { PayBreakdown } from '../ui/PayBreakdown';
 import { t } from '../../i18n';
 
 /** Slip gaji milik karyawan yang login (hanya yang sudah difinalkan admin). */
-export const PayslipList: React.FC<{ user: UserProfile }> = ({ user }) => {
+export const PayslipList: React.FC<{ user: UserProfile; openLatest?: boolean }> = ({ user, openLatest }) => {
   const [slips, setSlips] = useState<Payslip[] | null>(null);
   const [error, setError] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
 
   useEffect(() => {
-    PayrollService.getMySlips(user.id).then(setSlips).catch(() => setError(true));
+    PayrollService.getMySlips(user.id).then((list) => {
+      setSlips(list);
+      if (openLatest) setOpenId(list[0]?.id ?? null);
+    }).catch(() => setError(true));
   }, [user.id]);
 
   if (error) return <Text style={styles.empty}>Slip gaji gagal dimuat. Periksa koneksi lalu buka lagi.</Text>;

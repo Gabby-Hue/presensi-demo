@@ -1,6 +1,8 @@
 import { brandOf } from '../../utils/brand';
+import { useTab } from '../../utils/nav';
 import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Image,
   ScrollView,
@@ -65,22 +67,24 @@ const TABS: Array<{
   icon: keyof typeof Feather.glyphMap;
   superOnly?: boolean;
   branchOnly?: boolean;
+  /** Judul kelompok di menu admin PT. Tab sekelompok ditulis berurutan. */
+  group?: string;
 }> = [
   { key: 'overview', label: 'Ringkasan', icon: 'pie-chart', superOnly: true },
   { key: 'companies', label: 'Kelola PT dan Paket', icon: 'briefcase', superOnly: true },
   { key: 'invoices', label: 'Tagihan', icon: 'credit-card', superOnly: true },
   { key: 'admins', label: 'Kelola Akun', icon: 'user-check', superOnly: true },
-  { key: 'monitoring', label: 'Hari ini', icon: 'home' },
-  { key: 'charts', label: 'Grafik', icon: 'bar-chart-2' },
-  { key: 'approval', label: 'Persetujuan', icon: 'inbox', branchOnly: true },
-  { key: 'employees', label: 'Karyawan', icon: 'users', branchOnly: true },
-  { key: 'report', label: 'Laporan', icon: 'file-text', branchOnly: true },
+  { key: 'monitoring', label: 'Hari ini', icon: 'home', group: 'Harian' },
+  { key: 'approval', label: 'Persetujuan', icon: 'inbox', branchOnly: true, group: 'Harian' },
+  { key: 'employees', label: 'Karyawan', icon: 'users', branchOnly: true, group: 'Karyawan' },
+  { key: 'departments', label: 'Departemen', icon: 'grid', branchOnly: true, group: 'Karyawan' },
+  { key: 'shifts', label: 'Shift', icon: 'clock', branchOnly: true, group: 'Karyawan' },
+  { key: 'report', label: 'Laporan', icon: 'file-text', branchOnly: true, group: 'Laporan' },
+  { key: 'charts', label: 'Grafik', icon: 'bar-chart-2', group: 'Laporan' },
   // Build sandbox tanpa payroll
-  ...(process.env.EXPO_PUBLIC_SANDBOX ? [] : [{ key: 'payroll' as const, label: 'Gaji', icon: 'credit-card' as const, branchOnly: true }]),
-  { key: 'shifts', label: 'Shift', icon: 'clock', branchOnly: true },
-  { key: 'departments', label: 'Departemen', icon: 'grid', branchOnly: true },
-  { key: 'geofence', label: 'Lokasi kantor', icon: 'map-pin', branchOnly: true },
-  { key: 'logins', label: 'Log login', icon: 'log-in' },
+  ...(process.env.EXPO_PUBLIC_SANDBOX ? [] : [{ key: 'payroll' as const, label: 'Gaji', icon: 'credit-card' as const, branchOnly: true, group: 'Laporan' }]),
+  { key: 'geofence', label: 'Lokasi kantor', icon: 'map-pin', branchOnly: true, group: 'Pengaturan' },
+  { key: 'logins', label: 'Log login', icon: 'log-in', group: 'Pengaturan' },
 ];
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
@@ -98,7 +102,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   const isSuper = currentAdmin.role === 'superadmin';
   const hasNoOffices = !isSuper && officeList.length === 0;
-  const [activeTab, setActiveTab] = useState<TabKey>(isSuper ? 'overview' : 'monitoring');
+  // Superadmin HANYA melihat menu PT & Admin dan Monitoring Cabang (Pusat)
+  // Admin Branch HANYA melihat menu operasional cabang
+  const visibleTabs = TABS.filter((t) => {
+    // Gaji adalah add-on per PT
+    if (t.key === 'payroll' && !currentAdmin.companyAddons?.includes('payroll')) return false;
+    if (isSuper) {
+      return !!t.superOnly || t.key === 'logins';
+    } else {
+      return !t.superOnly;
+    }
+  });
+  const [activeTab, setActiveTab] = useTab<TabKey>(isSuper ? 'overview' : 'monitoring', visibleTabs.map((t) => t.key));
   // Daftar karyawan selalu memuat admin sendiri, jadi terisi berarti data sudah termuat.
   const loaded = users.length > 0;
   useEffect(() => {
@@ -233,18 +248,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     onRefreshUsers();
   };
 
-  // Superadmin HANYA melihat menu PT & Admin dan Monitoring Cabang (Pusat)
-  // Admin Branch HANYA melihat menu operasional cabang
-  const visibleTabs = TABS.filter((t) => {
-    // Gaji adalah add-on per PT
-    if (t.key === 'payroll' && !currentAdmin.companyAddons?.includes('payroll')) return false;
-    if (isSuper) {
-      return !!t.superOnly || t.key === 'logins';
-    } else {
-      return !t.superOnly;
-    }
-  });
-
   const todayLabel = new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
   const PAGE_META: Record<TabKey, { title: string; sub: string }> = {
@@ -264,7 +267,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     approval: { title: 'Persetujuan', sub: 'Pengajuan karyawan yang menunggu keputusan Anda.' },
   };
 
-  const tabContent = (
+  const tabContent = !loaded ? (
+    <View style={styles.loading} accessibilityLiveRegion="polite">
+      <ActivityIndicator size="large" color={colors.primary} />
+      <Text style={styles.muted}>Memuat data...</Text>
+    </View>
+  ) : (
     <>
       {!isSuper && activeTab === 'monitoring' && <PushPrompt userId={currentAdmin.id} />}
       {billing && (billing.tone === 'warn' || billing.tone === 'bad') && (
@@ -501,12 +509,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <Text style={styles.pageSub}>{pageMeta.sub}</Text>
       </View>
       {/* Admin cabang: lonceng hanya di Hari ini */}
-      {(isSuper || activeTab === 'monitoring') && <NotificationBell userId={currentAdmin.id} />}
+      {(isSuper || activeTab === 'monitoring') && <NotificationBell userId={currentAdmin.id} onOpen={onRefreshUsers} />}
     </View>
   );
   const pendingCount = (key: TabKey) => (key === 'approval' ? pendingApprovals.length : 0);
-  const barTabs = visibleTabs.slice(0, 4);
-  const menuTabs = visibleTabs.slice(4);
+  const barTabs = isSuper ? visibleTabs.slice(0, 4) : visibleTabs.filter((t) => ['monitoring', 'approval', 'employees', 'report'].includes(t.key));
+  const menuTabs = visibleTabs.filter((t) => !barTabs.includes(t));
   const menuColor = menuTabs.some((t) => t.key === activeTab) ? colors.primary : colors.muted;
 
   const navRow = (tab: (typeof TABS)[number]) => {
@@ -528,6 +536,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     );
   };
 
+  // Menu admin pusat cukup pendek, tanpa judul kelompok
+  const navList = (tabs: typeof TABS) =>
+    tabs.map((tab, i) => (
+      <React.Fragment key={tab.key}>
+        {!isSuper && tab.group !== tabs[i - 1]?.group && <Text style={[styles.navGroup, i === 0 && { marginTop: 0 }]}>{tab.group}</Text>}
+        {navRow(tab)}
+      </React.Fragment>
+    ));
+
   return (
     <View style={styles.container}>
       {isWide ? (
@@ -538,7 +555,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <Image source={brandOf(isSuper ? null : currentAdmin).source} style={styles.brandIcon} resizeMode="contain" />
               <Text style={styles.brandTitle} numberOfLines={1}>{brandOf(isSuper ? null : currentAdmin).name}</Text>
             </View>
-            <ScrollView showsVerticalScrollIndicator={false}>{visibleTabs.map(navRow)}</ScrollView>
+            <ScrollView showsVerticalScrollIndicator={false}>{navList(visibleTabs)}</ScrollView>
             <TouchableOpacity activeOpacity={0.7} onPress={onPressProfile} style={styles.account} accessibilityRole="button" accessibilityLabel={t('Buka profil')}>
               <Avatar name={currentAdmin.fullName} url={currentAdmin.avatarUrl} />
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -601,7 +618,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </View>
 
           <Modal visible={showMenu} onClose={() => setShowMenu(false)} title="Menu">
-            {menuTabs.map(navRow)}
+            {navList(menuTabs)}
             <TouchableOpacity
               onPress={() => {
                 setShowMenu(false);
@@ -652,6 +669,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 };
 
 const styles = StyleSheet.create({
+  loading: { alignItems: 'center', gap: spacing.md, paddingVertical: 80 },
   container: { flex: 1, width: '100%', minWidth: 0, overflow: 'hidden', backgroundColor: colors.surfaceSoft },
   mobileContent: { flex: 1, width: '100%', minWidth: 0 },
   scroll: { padding: spacing.md, paddingBottom: spacing.xxl },
@@ -664,6 +682,7 @@ const styles = StyleSheet.create({
   brandIcon: { width: 32, height: 32 },
   brandTitle: { fontSize: fontSize.md, fontWeight: '600', color: colors.ink },
   sideNav: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingHorizontal: 12, borderRadius: radius.md, marginBottom: 2 },
+  navGroup: { fontSize: fontSize.xs, color: colors.muted, paddingHorizontal: 12, marginTop: spacing.md, marginBottom: 4 },
   sideNavActive: { backgroundColor: colors.primary },
   sideNavText: { flex: 1, fontSize: fontSize.sm, fontWeight: '500', color: colors.ink },
   sideNavTextActive: { color: colors.surface, fontWeight: '600' },

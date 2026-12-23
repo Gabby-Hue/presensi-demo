@@ -29,8 +29,9 @@ export function scheduleFor(
   current: ShiftUser,
   date: string,
   currentShifts: WorkShift[],
-  office?: Pick<OfficeSettings, 'workStartTime' | 'workEndTime' | 'lateDeadline'>
+  currentOffice?: Pick<OfficeSettings, 'workStartTime' | 'workEndTime' | 'lateDeadline' | 'hoursHistory'>
 ): DaySchedule {
+  const office = currentOffice?.hoursHistory?.find((h) => date < h.before) ?? currentOffice;
   const { user, shifts } = planOn(current, date, currentShifts);
   const id = shiftIdFor(user, date, shifts);
   const found = (id && shifts.find((s) => s.id === id)) || null;

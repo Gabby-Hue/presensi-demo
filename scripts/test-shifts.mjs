@@ -54,6 +54,14 @@ assert.equal(scheduleFor(moved, '2026-12-07', []).name, 'Pagi', 'shift yang diha
 assert.equal(work({ ...moved, shiftHistory: [{ ...past, before: '2026-12-02', shiftSchedule: null }, past] }, '2026-12-01'), true, 'entri paling awal dipakai');
 assert.equal(buildPayroll([moved], [], shifts, [], '2026-12', '2026-12-08')[0].alpha, 6);
 
+// Jam kantor diubah 8 Des (07:50/08:10 jadi 09:00/09:15): telat di tanggal lama tetap dihitung dengan jam lama
+const hq = { workStartTime: '09:00', workEndTime: '18:00', lateDeadline: '09:15', hoursHistory: [{ before: '2026-12-08', workStartTime: '07:50', workEndTime: '17:00', lateDeadline: '08:10' }] };
+const inAt = (d) => ({ userId: 'k', approvalStatus: 'approved', date: d, sessionType: 'masuk', clockInTime: d + 'T01:30:00Z' }); // 08:30 WIB
+assert.equal(scheduleFor({}, '2026-12-07', shifts, hq).late, '08:10');
+assert.equal(scheduleFor({}, '2026-12-08', shifts, hq).late, '09:15');
+const lateRow = buildPayroll([{ id: 'k', role: 'employee', fullName: 'K' }], [inAt('2026-12-07'), inAt('2026-12-08')], [], [hq], '2026-12', '2026-12-09')[0];
+assert.deepEqual([lateRow.terlambat, lateRow.menitTerlambat], [1, 20]);
+
 // Lembur di hari libur dengan pengajuan disetujui: pakai jam pengajuan (3), bukan 3 + 8
 const rec = (x) => ({ userId: 'u', approvalStatus: 'approved', date: '2026-12-02', ...x });
 const recs = [
