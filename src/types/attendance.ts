@@ -10,6 +10,11 @@ export interface Company {
   /** Fitur berbayar terpisah, misalnya 'payroll'. */
   addons: string[];
   officeCount: number;
+  /** Kode link login: ?pt=slug */
+  slug?: string;
+  logoUrl?: string;
+  /** Nomor yang ditampilkan di login untuk lupa kata sandi. */
+  adminPhone?: string;
 }
 
 export interface Plan {
@@ -53,6 +58,7 @@ export interface UserProfile {
   companyId?: string | null;
   companyName?: string;
   companyAddons?: string[];
+  companyLogoUrl?: string;
   avatarUrl?: string;
   createdBy?: string | null;
   phoneNumber?: string;
@@ -68,6 +74,8 @@ export interface UserProfile {
   shiftId?: string | null;
   /** Jadwal per hari ("0"=Minggu … "6"=Sabtu -> id shift / 'off' libur / null jam kantor). Hari tanpa kunci ikut shiftId. */
   shiftSchedule?: Record<string, string | null> | null;
+  /** Jadwal lama, urut tanggal: berlaku untuk tanggal sebelum `before`. Ditulis trigger database. */
+  shiftHistory?: { before: string; shiftId: string | null; shiftSchedule: Record<string, string | null> | null; shifts: WorkShift[] }[];
   /** Jatah cuti (izin) per tahun dalam hari. Kosong = default 12. */
   leaveQuota?: number | null;
   /** Lama kerja khusus dalam menit (mis. 600 = 10 jam). Kosong = ikut shift / jam kantor. */
@@ -205,4 +213,14 @@ export interface ActivitySummary {
   totalLogs: number;
   projectCount: number;
   projects: ProjectSummaryItem[];
+}
+
+export interface LoginLog {
+  id: number;
+  userId: string;
+  role: string;
+  userName: string;
+  device?: string;
+  at: string;
+  companyName?: string;
 }

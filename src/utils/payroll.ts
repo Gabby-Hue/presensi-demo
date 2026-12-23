@@ -1,7 +1,7 @@
 import { AttendanceRecord, OfficeSettings, UserProfile, WorkShift } from '../types/attendance';
 import { isWeekendDateString } from './dates';
 import { isNationalHoliday } from './holidays';
-import { OFF, isOvernight, shiftIdFor, weekdayOf, withWorkMinutes } from './shifts';
+import { OFF, isOvernight, planOn, shiftIdFor, weekdayOf, withWorkMinutes } from './shifts';
 import { addMinutes } from './time';
 
 export const DEFAULT_LEAVE_QUOTA = 12;
@@ -20,17 +20,18 @@ export interface DaySchedule {
 /** Libur untuk karyawan jam kantor: akhir pekan & libur nasional. */
 export const isRegularOff = (date: string) => isWeekendDateString(date) || isNationalHoliday(date);
 
-type ShiftUser = Pick<UserProfile, 'shiftId' | 'shiftSchedule'> & {
+type ShiftUser = Pick<UserProfile, 'shiftId' | 'shiftSchedule' | 'shiftHistory'> & {
   workMinutes?: number | null;
   shiftOverrides?: Record<string, string | null>;
 };
 
 export function scheduleFor(
-  user: ShiftUser,
+  current: ShiftUser,
   date: string,
-  shifts: WorkShift[],
+  currentShifts: WorkShift[],
   office?: Pick<OfficeSettings, 'workStartTime' | 'workEndTime' | 'lateDeadline'>
 ): DaySchedule {
+  const { user, shifts } = planOn(current, date, currentShifts);
   const id = shiftIdFor(user, date, shifts);
   const found = (id && shifts.find((s) => s.id === id)) || null;
   const shift = found ? withWorkMinutes(found, user.workMinutes) : null;

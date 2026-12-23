@@ -2,7 +2,7 @@ import { UserProfile, WorkShift } from '../types/attendance';
 import { todayWIB } from './dates';
 import { addMinutes } from './time';
 
-type ShiftUser = Pick<UserProfile, 'shiftId' | 'shiftSchedule'> & {
+type ShiftUser = Pick<UserProfile, 'shiftId' | 'shiftSchedule' | 'shiftHistory'> & {
   workMinutes?: number | null;
   shiftOverrides?: Record<string, string | null>;
 };
@@ -87,6 +87,13 @@ export function shiftIdFor(
   return user.shiftId ?? null;
 }
 
+/** Jadwal dan daftar shift yang berlaku di tanggal itu: perubahan jadwal tidak mengubah tanggal sebelumnya. */
+export function planOn<T extends ShiftUser>(user: T, date: string, shifts: WorkShift[]): { user: T; shifts: WorkShift[] } {
+  const past = user.shiftHistory?.find((h) => date < h.before);
+  if (!past) return { user, shifts };
+  return { user: { ...user, shiftId: past.shiftId, shiftSchedule: past.shiftSchedule }, shifts: [...past.shifts, ...shifts] };
+}
+
 const wibMinutes = (now: Date) => {
   const w = new Date(now.getTime() + 7 * 3600e3);
   return w.getUTCHours() * 60 + w.getUTCMinutes();
@@ -106,15 +113,17 @@ export function resolveWorkDay(
   /** Apakah tanggal itu punya presensi masuk tanpa pulang. Tanpa info ini dianggap ya. */
   hasOpenSession: (date: string) => boolean = () => true
 ): { date: string; shift: WorkShift | null; minutesSinceStart: number | null } {
-  const byId = (id: string | null) => {
-    const s = (id && shifts.find((x) => x.id === id)) || null;
+  const shiftOn = (date: string) => {
+    const plan = planOn(user, date, shifts);
+    const id = shiftIdFor(plan.user, date, plan.shifts);
+    const s = (id && plan.shifts.find((x) => x.id === id)) || null;
     return s ? withWorkMinutes(s, user.workMinutes) : null;
   };
   const today = todayWIB(now);
   const yesterday = todayWIB(new Date(now.getTime() - 24 * 3600e3));
   const nowMin = wibMinutes(now);
-  const todayShift = byId(shiftIdFor(user, today, shifts));
-  const prev = byId(shiftIdFor(user, yesterday, shifts));
+  const todayShift = shiftOn(today);
+  const prev = shiftOn(yesterday);
 
   if (prev && isOvernight(prev)) {
     const end = toMin(prev.endTime);

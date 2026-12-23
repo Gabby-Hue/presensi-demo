@@ -67,7 +67,7 @@ export const AdminTrialImport: React.FC<{ onImported: () => void }> = ({ onImpor
         </View>
         <View style={styles.field}>
           <Text style={styles.label}>Email admin klien</Text>
-          <TextInput style={styles.input} placeholder="Contoh: hrd@perusahaan.co.id" placeholderTextColor={colors.muted} value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" accessibilityLabel="Email admin klien" />
+          <TextInput style={styles.input} placeholder="Contoh: hrd@perusahaan.co.id" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" accessibilityLabel="Email admin klien" />
         </View>
         <View style={styles.field}>
           <Text style={styles.label}>Kata sandi awal admin</Text>

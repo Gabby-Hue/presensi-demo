@@ -1,3 +1,4 @@
+import { brandOf } from '../../utils/brand';
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
@@ -22,6 +23,8 @@ import { AdminEmployeeManager } from './AdminEmployeeManager';
 import { AdminDepartmentManager } from './AdminDepartmentManager';
 import { AdminCompanyManager } from './AdminCompanyManager';
 import { AdminBillingOverview, AdminInvoiceList } from './AdminBilling';
+import { AdminLoginLog } from './AdminLoginLog';
+import { activeStatus } from '../../services/billingService';
 import { AdminEmployeeRecap } from './AdminEmployeeRecap';
 import { AdminApprovalQueue } from './AdminApprovalQueue';
 import { AdminDepartmentReport } from './AdminDepartmentReport';
@@ -54,7 +57,7 @@ interface AdminDashboardProps {
   onPressProfile?: () => void;
 }
 
-type TabKey = 'overview' | 'invoices' | 'admins' | 'companies' | 'monitoring' | 'charts' | 'report' | 'geofence' | 'departments' | 'employees' | 'shifts' | 'payroll' | 'approval';
+type TabKey = 'overview' | 'invoices' | 'admins' | 'companies' | 'monitoring' | 'charts' | 'report' | 'geofence' | 'departments' | 'employees' | 'shifts' | 'payroll' | 'approval' | 'logins';
 
 const TABS: Array<{
   key: TabKey;
@@ -64,9 +67,9 @@ const TABS: Array<{
   branchOnly?: boolean;
 }> = [
   { key: 'overview', label: 'Ringkasan', icon: 'pie-chart', superOnly: true },
-  { key: 'companies', label: 'PT & paket', icon: 'briefcase', superOnly: true },
+  { key: 'companies', label: 'Kelola PT dan Paket', icon: 'briefcase', superOnly: true },
   { key: 'invoices', label: 'Tagihan', icon: 'credit-card', superOnly: true },
-  { key: 'admins', label: 'Admin PT', icon: 'user-check', superOnly: true },
+  { key: 'admins', label: 'Kelola Akun', icon: 'user-check', superOnly: true },
   { key: 'monitoring', label: 'Hari ini', icon: 'home' },
   { key: 'charts', label: 'Grafik', icon: 'bar-chart-2' },
   { key: 'approval', label: 'Persetujuan', icon: 'inbox', branchOnly: true },
@@ -77,6 +80,7 @@ const TABS: Array<{
   { key: 'shifts', label: 'Shift', icon: 'clock', branchOnly: true },
   { key: 'departments', label: 'Departemen', icon: 'grid', branchOnly: true },
   { key: 'geofence', label: 'Lokasi kantor', icon: 'map-pin', branchOnly: true },
+  { key: 'logins', label: 'Log login', icon: 'log-in' },
 ];
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
@@ -102,6 +106,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [loaded]);
   const [companiesList, setCompaniesList] = useState<Company[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  // Pengingat bayar untuk admin PT: mulai 7 hari sebelum masa aktif habis.
+  const [activeUntil, setActiveUntil] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isSuper && currentAdmin.companyId) AttendanceService.getMyActiveUntil(currentAdmin.companyId).then(setActiveUntil);
+  }, [isSuper, currentAdmin.companyId]);
+  const billing = activeUntil ? activeStatus(activeUntil) : null;
   const [selectedRecord, setSelectedRecord] = useState<AttendanceRecord | null>(null);
   const [recapEmployee, setRecapEmployee] = useState<UserProfile | null>(null);
   const [reviewing, setReviewing] = useState(false);
@@ -229,7 +239,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     // Gaji adalah add-on per PT
     if (t.key === 'payroll' && !currentAdmin.companyAddons?.includes('payroll')) return false;
     if (isSuper) {
-      return !!t.superOnly;
+      return !!t.superOnly || t.key === 'logins';
     } else {
       return !t.superOnly;
     }
@@ -239,9 +249,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const PAGE_META: Record<TabKey, { title: string; sub: string }> = {
     overview: { title: 'Ringkasan pelanggan', sub: 'Pendapatan, tagihan, dan PT yang perlu ditindaklanjuti.' },
-    companies: { title: 'PT & paket', sub: 'Paket, masa aktif, dan tagihan tiap PT.' },
+    companies: { title: 'Kelola PT dan Paket', sub: 'Paket, masa aktif, tagihan, logo, dan kontak tiap PT.' },
     invoices: { title: 'Tagihan', sub: 'Semua tagihan pelanggan.' },
-    admins: { title: 'Admin PT', sub: 'Akun admin yang mengelola tiap PT.' },
+    admins: { title: 'Kelola Akun', sub: 'Akun admin tiap PT.' },
     monitoring: { title: isSuper ? 'Semua cabang hari ini' : 'Kehadiran hari ini', sub: todayLabel },
     charts: { title: 'Grafik', sub: isSuper ? 'Bandingkan PT, departemen, dan waktu.' : 'Bandingkan hari, bulan, dan departemen.' },
     report: { title: 'Laporan', sub: 'Lihat atau unduh kehadiran dan kegiatan karyawan.' },
@@ -250,12 +260,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     employees: { title: 'Karyawan', sub: 'Akun dan perangkat karyawan.' },
     shifts: { title: 'Shift', sub: 'Jam shift dan jadwal mingguan karyawan.' },
     payroll: { title: 'Gaji', sub: 'Dihitung dari presensi, lalu difinalkan sebagai slip gaji.' },
+    logins: { title: 'Log login', sub: isSuper ? 'Kapan admin tiap PT terakhir masuk.' : 'Kapan admin dan karyawan PT Anda masuk.' },
     approval: { title: 'Persetujuan', sub: 'Pengajuan karyawan yang menunggu keputusan Anda.' },
   };
 
   const tabContent = (
     <>
       {!isSuper && activeTab === 'monitoring' && <PushPrompt userId={currentAdmin.id} />}
+      {billing && (billing.tone === 'warn' || billing.tone === 'bad') && (
+        <View style={[styles.notice, billing.tone === 'bad' && { backgroundColor: colors.dangerSoft }]} accessibilityRole="alert">
+          <Feather name="credit-card" size={20} color={billing.tone === 'bad' ? colors.dangerInk : colors.warningInk} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.noticeTitle}>{billing.tone === 'bad' ? 'PT dikunci karena belum bayar' : 'Masa aktif hampir habis'}</Text>
+            <Text style={styles.noticeText}>
+              {billing.text}. {billing.tone === 'bad' ? 'Data masih bisa dilihat, tapi absen dan perubahan ditolak sampai tagihan dibayar.' : 'Hubungi PresensiPro untuk perpanjangan supaya absen karyawan tidak terhenti.'}
+            </Text>
+          </View>
+        </View>
+      )}
       {hasNoOffices && (
         <View style={styles.notice} accessibilityRole="alert">
           <Feather name="alert-triangle" size={20} color={colors.warningInk} />
@@ -458,6 +480,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* 6. TAB PT & ADMIN CABANG (HANYA SUPERADMIN) */}
       {activeTab === 'overview' && isSuper && <AdminBillingOverview onOpen={openTab} />}
       {activeTab === 'invoices' && isSuper && <AdminInvoiceList />}
+      {activeTab === 'logins' && <AdminLoginLog isSuper={isSuper} />}
       {(activeTab === 'companies' || activeTab === 'admins') && isSuper && (
         <AdminCompanyManager
           key={activeTab}
@@ -512,8 +535,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <View style={styles.webLayout}>
           <View style={styles.sidebar}>
             <View style={styles.brandRow}>
-              <Image source={require('../../../assets/logo-cakra.png')} style={styles.brandIcon} resizeMode="contain" />
-              <Text style={styles.brandTitle}>PresensiPro</Text>
+              <Image source={brandOf(isSuper ? null : currentAdmin).source} style={styles.brandIcon} resizeMode="contain" />
+              <Text style={styles.brandTitle} numberOfLines={1}>{brandOf(isSuper ? null : currentAdmin).name}</Text>
             </View>
             <ScrollView showsVerticalScrollIndicator={false}>{visibleTabs.map(navRow)}</ScrollView>
             <TouchableOpacity activeOpacity={0.7} onPress={onPressProfile} style={styles.account} accessibilityRole="button" accessibilityLabel={t('Buka profil')}>

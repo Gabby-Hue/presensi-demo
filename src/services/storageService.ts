@@ -35,6 +35,10 @@ export const StorageService = {
   uploadAvatar(userId: string, uri: string): Promise<string> {
     return uploadUri('avatars', `${userId}/avatar.jpg`, uri);
   },
+  // Nama file baru tiap upload: storage hanya mengizinkan pemilik file menimpa.
+  uploadCompanyLogo(companyId: string, uri: string): Promise<string> {
+    return uploadUri('avatars', `company-${companyId}/${Date.now()}.png`, uri);
+  },
   uploadAttendancePhoto(userId: string, uri: string): Promise<string> {
     return uploadUri('attendance-photos', `${userId}/${Date.now()}.jpg`, uri);
   },

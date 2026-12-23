@@ -346,7 +346,8 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
             emptyText="Semua departemen sudah ditambahkan."
             accessibilityLabel="Tambah departemen yang memakai shift"
           />
-          <Text style={[styles.sub, { marginTop: 6, marginBottom: spacing.lg }]}>Departemen lain tetap memakai jam kantor.</Text>
+          <Text style={[styles.sub, { marginTop: 6 }]}>Departemen lain tetap memakai jam kantor.</Text>
+          <Text style={[styles.sub, { marginBottom: spacing.lg }]}>Perubahan jadwal atau jam shift berlaku mulai hari ini. Tanggal sebelumnya tidak ikut berubah.</Text>
 
           {visibleDepts.length === 0 && (
             <Text style={styles.sub}>Belum ada departemen yang memakai shift. Semua karyawan masih memakai jam kantor.</Text>
@@ -430,14 +431,14 @@ export const AdminShiftManager: React.FC<Props> = ({ currentAdmin, users, onChan
                         <View>
                           <Text style={styles.label}>Nama shift</Text>
                           <TextInput style={styles.input} placeholder="Contoh: Shift Pagi" value={form.name}
-                            placeholderTextColor={colors.muted} accessibilityLabel="Nama shift"
+                            accessibilityLabel="Nama shift"
                             onChangeText={(t) => setForm((f) => ({ ...f, name: t }))} />
                         </View>
                         <View style={styles.row}>
                           {([['start', 'Jam masuk'], ['late', 'Telat setelah'], ['end', 'Jam pulang']] as const).map(([k, lbl]) => (
                             <View key={k} style={{ flex: 1, minWidth: 0 }}>
                               <Text style={styles.label}>{lbl}</Text>
-                              <TextInput style={styles.input} value={form[k]} placeholder={TIME_PLACEHOLDER[k]} placeholderTextColor={colors.muted}
+                              <TextInput style={styles.input} value={form[k]} placeholder={TIME_PLACEHOLDER[k]}
                                 maxLength={5} keyboardType="number-pad" accessibilityLabel={lbl}
                                 onChangeText={(t) => {
                                   if (k !== 'start') return setForm((f) => ({ ...f, [k]: formatTimeInput(t) }));

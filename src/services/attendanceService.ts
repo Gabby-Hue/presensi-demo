@@ -15,6 +15,7 @@ import {
   Company,
   Plan,
   PlanUsage,
+  LoginLog,
 } from '../types/attendance';
 import { getDeviceInfo } from './deviceService';
 import { todayWIB } from '../utils/dates';
@@ -55,6 +56,7 @@ function mapUser(u: any): UserProfile {
     companyId: u.company_id != null ? String(u.company_id) : (u.companyId != null ? String(u.companyId) : null),
     companyName: u.companies?.name || u.company_name || u.companyName || undefined,
     companyAddons: u.companies?.addons || u.companyAddons || [],
+    companyLogoUrl: u.companies?.logo_url || u.companyLogoUrl || undefined,
     avatarUrl: u.avatar_url || u.avatarUrl || undefined,
     createdBy: u.created_by != null ? String(u.created_by) : null,
     phoneNumber: u.phone_number || u.phoneNumber || undefined,
@@ -67,6 +69,7 @@ function mapUser(u: any): UserProfile {
     createdAt: u.created_at || u.createdAt,
     shiftId: u.shift_id != null ? String(u.shift_id) : null,
     shiftSchedule: u.shift_schedule || null,
+    shiftHistory: (u.shift_history || []).map((h: any) => ({ before: h.before, shiftId: h.shift_id, shiftSchedule: h.schedule, shifts: h.shifts.map(mapShift) })),
     leaveQuota: u.leave_quota ?? null,
     workMinutes: u.work_minutes ?? null,
   };
@@ -276,10 +279,41 @@ export class AttendanceService {
         if (logError) console.warn('Audit login gagal dicatat:', logError.message);
       }
 
+      // Log login; login pertama admin PT juga memulai masa aktif satu bulan.
+      const dev = await getDeviceInfo().catch(() => null);
+      const { error: loginLogError } = await supabase.rpc('record_login', {
+        p_device: dev ? [dev.brand, dev.modelName, dev.osName].filter(Boolean).join(' ') : null,
+      });
+      if (loginLogError) console.warn('Log login gagal dicatat:', loginLogError.message);
+
       return { user: profile, error: null };
     } catch (err: any) {
       return { user: null, error: err?.message || 'Login gagal. Coba lagi.' };
     }
+  }
+
+  static async getLoginLogs(limit = 300): Promise<LoginLog[]> {
+    const { data, error } = await supabase
+      .from('login_logs')
+      .select('id, user_id, role, user_name, device, at, companies(name)')
+      .order('at', { ascending: false })
+      .limit(limit);
+    if (error) throw new Error(error.message);
+    return (data || []).map((r: any) => ({
+      id: r.id,
+      userId: r.user_id,
+      role: r.role,
+      userName: r.user_name || '',
+      device: r.device || undefined,
+      at: r.at,
+      companyName: r.companies?.name || undefined,
+    }));
+  }
+
+  /** Masa aktif PT sendiri, untuk pengingat bayar di dasbor admin PT. */
+  static async getMyActiveUntil(companyId: string): Promise<string | null> {
+    const { data } = await supabase.from('companies').select('active_until').eq('id', companyId).maybeSingle();
+    return data?.active_until ?? null;
   }
 
   static async signOut(): Promise<void> {
@@ -299,7 +333,7 @@ export class AttendanceService {
 
       const { data, error } = await supabase
         .from('profiles')
-        .select('*, companies(name, addons)')
+        .select('*, companies(name, addons, logo_url)')
         .eq('id', targetId)
         .maybeSingle();
 
@@ -734,7 +768,7 @@ export class AttendanceService {
 
   static async getAllUsers(companyId?: string): Promise<UserProfile[]> {
     try {
-      let query = supabase.from('profiles').select('*, companies(name, addons)').order('created_at', { ascending: false });
+      let query = supabase.from('profiles').select('*, companies(name, addons, logo_url)').order('created_at', { ascending: false });
       if (companyId) {
         query = query.eq('company_id', companyId);
       }
@@ -935,9 +969,13 @@ export class AttendanceService {
         return data.map((c: any) => ({
           id: String(c.id),
           name: c.name,
+          createdAt: c.created_at,
           planCode: c.plan_code || 'starter',
           extraUsers: c.extra_users || 0,
           addons: c.addons || [],
+          slug: c.slug || undefined,
+          logoUrl: c.logo_url || undefined,
+          adminPhone: c.admin_phone || undefined,
           officeCount: officeCount[c.id] || 0,
         }));
       }
@@ -1011,6 +1049,27 @@ export class AttendanceService {
     } catch (e: any) {
       return { success: false, message: e?.message || 'Gagal membuat PT.' };
     }
+  }
+
+  static async updateCompanyProfile(
+    id: string,
+    p: { slug: string; adminPhone: string; logoUrl?: string },
+  ): Promise<{ success: boolean; message: string }> {
+    const slug = p.slug.trim().toLowerCase();
+    const phone = p.adminPhone.trim();
+    if (slug && !/^[a-z0-9-]{3,40}$/.test(slug)) return { success: false, message: 'Kode link 3-40 huruf kecil, angka, atau tanda minus.' };
+    if (phone && !/^[0-9+ -]{6,20}$/.test(phone)) return { success: false, message: 'Nomor admin hanya angka, spasi, + atau -.' };
+    const row: any = { slug: slug || null, admin_phone: phone || null };
+    if (p.logoUrl) row.logo_url = p.logoUrl;
+    const { error } = await supabase.from('companies').update(row).eq('id', id);
+    if (error) return { success: false, message: error.code === '23505' ? 'Kode link sudah dipakai PT lain.' : error.message };
+    return { success: true, message: 'Profil PT disimpan.' };
+  }
+
+  static async getCompanyBranding(slug: string): Promise<{ name: string; logoUrl?: string; adminPhone?: string } | null> {
+    const { data } = await supabase.rpc('company_branding', { p_slug: slug });
+    const c = data?.[0];
+    return c ? { name: c.name, logoUrl: c.logo_url || undefined, adminPhone: c.admin_phone || undefined } : null;
   }
 
   static async deleteCompany(id: string, _force = false): Promise<{ success: boolean; message: string }> {
@@ -1344,7 +1403,7 @@ export class AttendanceService {
 
   static async getAuditLogs(companyId?: string): Promise<import('../types/attendance').AuditLog[]> {
     try {
-      let query = supabase.from('audit_logs').select('*, companies(name, addons)').order('created_at', { ascending: false }).limit(100);
+      let query = supabase.from('audit_logs').select('*, companies(name, addons, logo_url)').order('created_at', { ascending: false }).limit(100);
       if (companyId) {
         query = query.eq('company_id', companyId);
       }

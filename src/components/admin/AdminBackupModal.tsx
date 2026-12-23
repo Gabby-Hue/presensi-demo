@@ -307,7 +307,6 @@ export const AdminBackupModal: React.FC<AdminBackupModalProps> = ({
                       value={employeeSearchQuery}
                       onChangeText={setEmployeeSearchQuery}
                       placeholder="Cari nama karyawan"
-                      placeholderTextColor={colors.muted}
                       accessibilityLabel="Cari nama karyawan"
                     />
                   </View>

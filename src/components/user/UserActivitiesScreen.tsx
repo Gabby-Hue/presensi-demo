@@ -510,7 +510,6 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
               value={description}
               onChangeText={setDescription}
               placeholder="Contoh: Memeriksa panel listrik lantai 2"
-              placeholderTextColor={colors.muted}
               accessibilityLabel="Apa yang Anda kerjakan?"
             />
           </View>
@@ -528,7 +527,6 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
                     value={value}
                     onChangeText={onChange}
                     placeholder={placeholder}
-                    placeholderTextColor={colors.muted}
                     accessibilityLabel={label}
                   />
                 </View>
@@ -579,7 +577,6 @@ export const UserActivitiesScreen: React.FC<UserActivitiesScreenProps> = ({
               value={selectedProject}
               onChangeText={setSelectedProject}
               placeholder="Contoh: Perawatan gedung"
-              placeholderTextColor={colors.muted}
               accessibilityLabel="Proyek atau bidang tugas"
             />
           </View>

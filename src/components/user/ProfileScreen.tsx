@@ -49,19 +49,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [photoPickerModal, setPhotoPickerModal] = useState(false);
   const [cameraModalVisible, setCameraModalVisible] = useState(false);
-  const [faceMode, setFaceMode] = useState(false);
-
-  const enrollFace = async (face?: number[]) => {
-    if (!face) return;
-    const res = await AttendanceService.enrollFace(user.id, face);
-    if (!res.success) {
-      fail();
-      return Alert.alert('Wajah belum tersimpan', res.message);
-    }
-    onUpdateUser?.({ ...user, faceEnrolled: true });
-    succeed();
-    Alert.alert('Wajah terdaftar', res.message);
-  };
 
   const [info, setInfo] = useState({
     phoneNumber: user.phoneNumber || '',
@@ -311,27 +298,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </Card>
         )}
 
-        {user.role === 'employee' && user.companyAddons?.includes('face') && (
-          <Card title="Absen wajah">
-            <View style={styles.form}>
-              <Text style={styles.factNote}>
-                {user.faceEnrolled
-                  ? 'Wajah sudah terdaftar. Untuk mengganti, minta admin mereset data wajah Anda.'
-                  : 'Daftarkan wajah sekali. Setiap absen, wajah Anda dicocokkan dengan data ini. Yang disimpan hanya angka ciri wajah, bukan fotonya.'}
-              </Text>
-              {!user.faceEnrolled && (
-                <Button
-                  title="Daftarkan wajah"
-                  onPress={() => {
-                    setFaceMode(true);
-                    setCameraModalVisible(true);
-                  }}
-                />
-              )}
-            </View>
-          </Card>
-        )}
-
         {/* Diisi sendiri oleh karyawan */}
         <Card title="Info pribadi">
           <View style={styles.form}>
@@ -348,7 +314,6 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   value={info[key]}
                   onChangeText={(v) => setInfo((s) => ({ ...s, [key]: v }))}
                   placeholder={ph}
-                  placeholderTextColor={colors.muted}
                   keyboardType={kb}
                   multiline={key === 'address'}
                   accessibilityLabel={label}
@@ -408,16 +373,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         visible={cameraModalVisible}
         onClose={() => {
           setCameraModalVisible(false);
-          setFaceMode(false);
         }}
-        onConfirmPhoto={async (photoUri, face) => {
+        onConfirmPhoto={async (photoUri) => {
           setCameraModalVisible(false);
-          setFaceMode(false);
-          if (faceMode) await enrollFace(face);
-          else await uploadAndSaveAvatar(photoUri);
+          await uploadAndSaveAvatar(photoUri);
         }}
-        attendanceTypeLabel={faceMode ? 'Daftar wajah' : 'Foto profil'}
-        faceScan={faceMode}
+        attendanceTypeLabel="Foto profil"
       />
     </ContainerComp>
   );

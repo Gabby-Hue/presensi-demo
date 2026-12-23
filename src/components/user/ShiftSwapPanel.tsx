@@ -190,7 +190,7 @@ export const ShiftSwapPanel: React.FC<Props> = ({ user, shifts, swaps, onChanged
           <View>
             <Text style={styles.label}>Alasan (opsional)</Text>
             <TextInput style={styles.input} value={note} onChangeText={setNote} placeholder="Contoh: Ada acara keluarga pagi hari"
-              placeholderTextColor={colors.muted} accessibilityLabel="Alasan tukar shift" />
+              accessibilityLabel="Alasan tukar shift" />
           </View>
 
           <View style={styles.row}>

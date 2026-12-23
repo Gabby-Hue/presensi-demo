@@ -464,6 +464,7 @@
  "Semua departemen sudah ditambahkan": "All departments added",
  "Semua departemen sudah ditambahkan.": "All departments have been added.",
  "Departemen lain tetap memakai jam kantor.": "Other departments keep office hours.",
+ "Perubahan jadwal atau jam shift berlaku mulai hari ini. Tanggal sebelumnya tidak ikut berubah.": "Changes to schedules or shift times apply from today. Earlier dates stay the same.",
  "Belum ada departemen yang memakai shift. Semua karyawan masih memakai jam kantor.": "No departments use shifts yet. All employees are on office hours.",
  "{1}, {2} karyawan": "{1}, {2} employees",
  "{1} jam shift": "{1} shifts",

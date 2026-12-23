@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Image,
   StyleSheet,
   TouchableOpacity,
   View,
@@ -20,6 +21,8 @@ import { SelectDropdown } from '../ui/SelectDropdown';
 import { t } from '../../i18n';
 import { BillingCompany, BillingService, activeStatus, tanggal } from '../../services/billingService';
 import { AdminTrialImport } from './AdminTrialImport';
+import { Choices } from '../ui/Chart';
+import { CompanyProfileForm } from './CompanyProfileForm';
 
 interface AdminCompanyManagerProps {
   currentAdmin: UserProfile;
@@ -45,6 +48,11 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
 
   // Atur paket PT
   const [planTarget, setPlanTarget] = useState<Company | null>(null);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<'new' | 'old' | 'name' | 'users' | 'expiry'>('new');
+  // Kelola Akun: PT yang sedang dibuka, null = daftar PT.
+  const [accountPt, setAccountPt] = useState<Company | null>(null);
+  const [manageTab, setManageTab] = useState<'profil' | 'paket'>('paket');
   const [pCode, setPCode] = useState('starter');
   const [pExtra, setPExtra] = useState('0');
   const [pPayroll, setPPayroll] = useState(false);
@@ -111,6 +119,10 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
     return (
       <Card title="PT Anda">
         <Text style={styles.muted}>Anda mengelola {currentAdmin.companyName || 'PT Anda sendiri'}.</Text>
+        {(() => {
+          const own = companies.find((c) => c.id === currentAdmin.companyId);
+          return own ? <CompanyProfileForm key={own.id} company={own} onSaved={reload} /> : null;
+        })()}
       </Card>
     );
   }
@@ -131,10 +143,14 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
       return;
     }
     succeed();
+    const created = name.trim();
     setName('');
     setShowAddCompany(false);
     setOkMsg(res.message);
     await reload();
+    // Langsung minta logo dan nomor admin PT baru.
+    const fresh = (await AttendanceService.getCompanies()).find((c) => c.name === created);
+    if (fresh) openPlan(fresh, 'profil');
     onChanged();
   };
 
@@ -148,7 +164,7 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
       setAError('Kata sandi minimal 6 karakter.');
       return;
     }
-    const targetCompany = aCompany || companies[0]?.id || currentAdmin.companyId || '';
+    const targetCompany = accountPt?.id || aCompany;
     if (!targetCompany) {
       setAError('Pilih PT dulu.');
       return;
@@ -229,8 +245,9 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
     }
   };
 
-  const openPlan = (c: Company) => {
+  const openPlan = (c: Company, tab: 'profil' | 'paket' = 'paket') => {
     select();
+    setManageTab(tab);
     setPlanTarget(c);
     setPCode(c.planCode);
     setPExtra(String(c.extraUsers));
@@ -296,15 +313,91 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
   const editQuota = (editPlan?.maxUsers ?? 0) + (/^\d+$/.test(pExtra.trim()) ? parseInt(pExtra.trim(), 10) : 0);
 
   const admins = users.filter((u) => u.role === 'admin');
+  const ptRow = (c: Company, onOpen: (c: Company) => void) => {
+            const staff = staffOf(c.id);
+            const adm = admins.filter((u) => (u.companyId ?? '') === c.id).length;
+            const plan = planOf(c.planCode);
+            const quota = (plan?.maxUsers ?? 0) + c.extraUsers;
+            const over = !!plan && (staff > quota || c.officeCount > plan.maxOffices);
+            return (
+              <TouchableOpacity
+                key={c.id}
+                style={styles.row}
+                onPress={() => onOpen(c)}
+                accessibilityRole="button"
+                accessibilityLabel={t('Kelola ' + c.name)}
+              >
+                <View style={styles.thumb}>
+                  {c.logoUrl ? (
+                    <Image source={{ uri: c.logoUrl }} style={styles.thumbImg} resizeMode="contain" />
+                  ) : (
+                    <Text style={styles.thumbText}>{c.name.replace(/^pt\.?\s+/i, '').charAt(0).toUpperCase()}</Text>
+                  )}
+                </View>
+                <View style={styles.rowMain}>
+                  <Text style={styles.rowTitle} numberOfLines={1}>{c.name}</Text>
+                  <Text style={over ? styles.error : styles.muted} numberOfLines={1}>
+                    {[plan ? 'Paket ' + plan.name : null, `${staff}/${quota} user`, plan ? `${c.officeCount}/${plan.maxOffices} kantor` : null, `${adm} admin`]
+                      .filter(Boolean)
+                      .join('  ·  ')}
+                  </Text>
+                </View>
+                {(() => {
+                  const st = activeStatus(billing[c.id]?.activeUntil ?? null);
+                  if (st.tone === 'none') return null;
+                  const tone = st.tone === 'bad' ? styles.chipBad : st.tone === 'warn' ? styles.chipWarn : styles.chipOk;
+                  return <Text style={[styles.chip, tone]} numberOfLines={1}>{st.tone === 'ok' ? 'Aktif' : st.tone === 'warn' ? 'Segera habis' : 'Terkunci'}</Text>;
+                })()}
+                <Feather name="chevron-right" size={20} color={colors.faint} />
+              </TouchableOpacity>
+            );
+  };
+
+  const needle = query.trim().toLowerCase();
+  const expiry = (c: Company) => billing[c.id]?.activeUntil || '9999';
+  const visible = companies
+    .filter((c) => !needle || c.name.toLowerCase().includes(needle) || (c.slug || '').includes(needle))
+    .sort((x, y) =>
+      sort === 'name' ? x.name.localeCompare(y.name)
+      : sort === 'users' ? staffOf(y.id) - staffOf(x.id)
+      : sort === 'expiry' ? expiry(x).localeCompare(expiry(y))
+      : sort === 'old' ? (x.createdAt || '').localeCompare(y.createdAt || '')
+      : (y.createdAt || '').localeCompare(x.createdAt || ''));
+  const toolbar = (
+    <View style={styles.toolbar}>
+      <View style={styles.search}>
+        <Feather name="search" size={18} color={colors.faint} />
+        <TextInput style={styles.searchInput} value={query} onChangeText={setQuery} placeholder="Cari nama PT" accessibilityLabel="Cari PT" />
+      </View>
+      <SelectDropdown
+        options={[
+          { value: 'new', label: 'Terbaru ditambahkan' },
+          { value: 'old', label: 'Terlama ditambahkan' },
+          { value: 'name', label: 'Nama A-Z' },
+          { value: 'users', label: 'User terbanyak' },
+          { value: 'expiry', label: 'Masa aktif paling dekat' },
+        ]}
+        value={sort}
+        onChange={(v) => setSort(v as typeof sort)}
+        icon="sliders"
+        accessibilityLabel="Urutkan PT"
+        style={styles.sortBox}
+      />
+    </View>
+  );
+  const noMatch = companies.length > 0 && visible.length === 0 && <Text style={styles.muted}>Tidak ada PT dengan nama itu.</Text>;
+  const ptAdmins = accountPt ? admins.filter((u) => (u.companyId ?? '') === accountPt.id) : [];
+
+  const adminFormOpen = showAddAdmin || ptAdmins.length === 0;
   const companyFormOpen = showAddCompany || companies.length === 0;
-  const adminFormOpen = showAddAdmin || (admins.length === 0 && companies.length > 0);
+
 
   return (
     <View>
       {showCompanies && (
       <Card
         title="Daftar PT"
-        subtitle="Data karyawan, lokasi kantor, dan presensi tiap PT terpisah."
+        subtitle="Klik PT untuk mengatur paket, tagihan, logo, dan kontak."
         action={companyFormOpen ? undefined : <Button title="Tambah PT" icon="plus" fullWidth={false} onPress={() => setShowAddCompany(true)} />}
       >
         {companyFormOpen && (
@@ -314,7 +407,6 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
               <TextInput
                 style={[styles.input, styles.addInput]}
                 placeholder="Contoh: PT Maju Bersama"
-                placeholderTextColor={colors.muted}
                 value={name}
                 onChangeText={setName}
                 onSubmitEditing={handleCreateCompany}
@@ -333,81 +425,57 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
             </View>
           </View>
         )}
+        {companies.length > 0 && toolbar}
+        {noMatch}
         {companies.length === 0 ? (
           <Text style={styles.muted}>Belum ada PT.</Text>
         ) : (
-          companies.map((c) => {
-            const staff = staffOf(c.id);
-            const adm = admins.filter((u) => (u.companyId ?? '') === c.id).length;
-            const plan = planOf(c.planCode);
-            const quota = (plan?.maxUsers ?? 0) + c.extraUsers;
-            const over = !!plan && (staff > quota || c.officeCount > plan.maxOffices);
-            return (
-              <View key={c.id} style={styles.row}>
-                <View style={styles.rowMain}>
-                  <Text style={styles.rowTitle}>{c.name}</Text>
-                  {plan && (
-                    <Text style={over ? styles.error : styles.muted}>
-                      {`Paket ${plan.name}${c.addons.includes('payroll') ? ' + Gaji' : ''}: ${staff} dari ${quota} user, ${c.officeCount} dari ${plan.maxOffices} kantor`}
-                    </Text>
-                  )}
-                  <Text style={styles.muted}>{adm} admin</Text>
-                  {(() => {
-                    const st = activeStatus(billing[c.id]?.activeUntil ?? null);
-                    return <Text style={st.tone === 'bad' ? styles.error : st.tone === 'warn' ? styles.warn : styles.muted}>{st.text}</Text>;
-                  })()}
-                </View>
-                <IconButton icon="edit-2" label={'Atur paket ' + c.name} onPress={() => openPlan(c)} />
-                {companies.length > 1 && (
-                  <IconButton icon="trash-2" danger label={'Hapus ' + c.name} onPress={() => { select(); setDeleteCompanyTarget(c); }} />
-                )}
-              </View>
-            );
-          })
+          visible.map((c) => ptRow(c, openPlan))
         )}
       </Card>
       )}
 
       {showCompanies && <AdminTrialImport onImported={() => { reload(); onChanged(); }} />}
 
-      {showAdmins && (
+      {showAdmins && !accountPt && (
+        <Card title="Pilih PT" subtitle="Buka PT untuk melihat dan menambah akun adminnya.">
+          {companies.length === 0 ? <Text style={styles.muted}>Belum ada PT. Tambahkan dulu di Kelola PT dan Paket.</Text> : toolbar}
+          {noMatch}
+          {visible.map((c) => ptRow(c, (pt) => { select(); setAccountPt(pt); setACompany(pt.id); setShowAddAdmin(false); setAError(null); }))}
+        </Card>
+      )}
+
+      {showAdmins && accountPt && (
+      <>
+      <TouchableOpacity style={styles.back} onPress={() => setAccountPt(null)} accessibilityRole="button">
+        <Feather name="arrow-left" size={18} color={colors.primaryDark} />
+        <Text style={styles.linkText}>Semua PT</Text>
+      </TouchableOpacity>
       <Card
-        title="Admin PT"
-        subtitle="Setiap admin hanya bisa membuka data PT yang dipegangnya."
+        title={'Admin ' + accountPt.name}
+        subtitle="Admin hanya bisa membuka data PT ini."
         action={adminFormOpen ? undefined : <Button title="Tambah admin" icon="plus" fullWidth={false} onPress={() => setShowAddAdmin(true)} />}
       >
         {adminFormOpen && (
           <View style={styles.addForm}>
             <View style={styles.fields}>
               <View style={styles.field}>
-                <Text style={styles.label}>Nama lengkap</Text>
-                <TextInput style={styles.input} placeholder="Contoh: Budi Santoso" placeholderTextColor={colors.muted} value={aName} onChangeText={setAName} accessibilityLabel="Nama lengkap" />
-              </View>
-              <View style={styles.field}>
-                <Text style={styles.label}>PT yang dipegang</Text>
-                <SelectDropdown
-                  options={companies.map((co) => ({ value: co.id, label: co.name }))}
-                  value={aCompany || companies[0]?.id || ''}
-                  onChange={setACompany}
-                  icon="briefcase"
-                  placeholder="Pilih PT"
-                  emptyText="Belum ada PT. Tambahkan PT dulu."
-                  accessibilityLabel="PT yang dipegang"
-                />
+                <Text style={styles.label}>Nama admin</Text>
+                <TextInput style={styles.input} placeholder="Contoh: Budi Santoso" value={aName} onChangeText={setAName} accessibilityLabel="Nama admin" />
               </View>
               <View style={styles.field}>
                 <Text style={styles.label}>Email</Text>
-                <TextInput style={styles.input} placeholder="Contoh: budi@perusahaan.co.id" placeholderTextColor={colors.muted} value={aEmail} onChangeText={setAEmail} autoCapitalize="none" keyboardType="email-address" accessibilityLabel="Email" />
+                <TextInput style={styles.input} placeholder="Contoh: budi@perusahaan.co.id" value={aEmail} onChangeText={setAEmail} autoCapitalize="none" keyboardType="email-address" accessibilityLabel="Email" />
               </View>
               <View style={styles.field}>
-                <Text style={styles.label}>Kata sandi awal</Text>
-                <PasswordInput placeholder="Minimal 6 karakter" value={aPass} onChangeText={setAPass} accessibilityLabel="Kata sandi awal" />
+                <Text style={styles.label}>Kata sandi admin</Text>
+                <PasswordInput placeholder="Minimal 6 karakter" value={aPass} onChangeText={setAPass} accessibilityLabel="Kata sandi admin" />
               </View>
             </View>
             {aError && <Text style={styles.error}>{aError}</Text>}
             <View style={styles.btnRow}>
               <Button title="Buat akun admin" fullWidth={false} loading={aSaving} onPress={handleCreateBranchAdmin} />
-              {admins.length > 0 && (
+              {ptAdmins.length > 0 && (
                 <Button
                   title="Batal"
                   variant="outline"
@@ -421,12 +489,11 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
             </View>
           </View>
         )}
-        {admins.length === 0 && <Text style={styles.muted}>Belum ada admin.</Text>}
-        {admins.map((a) => (
+        {ptAdmins.length === 0 && <Text style={styles.muted}>Belum ada admin di PT ini.</Text>}
+        {ptAdmins.map((a) => (
           <View key={a.id} style={styles.row}>
             <View style={styles.rowMain}>
               <Text style={styles.rowTitle}>{a.fullName}</Text>
-              <Text style={styles.muted}>{a.companyName || 'Belum memegang PT'}</Text>
               <Text style={styles.muted}>{a.email}</Text>
             </View>
             <View style={styles.links}>
@@ -447,6 +514,7 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
           </View>
         ))}
       </Card>
+      </>
       )}
 
       {/* DIALOG RESET PASSWORD ADMIN */}
@@ -468,7 +536,30 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
       </Modal>
 
       {/* ATUR PAKET PT */}
-      <Modal visible={!!planTarget} onClose={() => setPlanTarget(null)} title={'Paket ' + (planTarget?.name || '')}>
+      <Modal visible={!!planTarget} onClose={() => setPlanTarget(null)} title={planTarget?.name || ''}>
+        <View style={styles.tabs}>
+          <Choices
+            label="Bagian"
+            options={[{ value: 'paket', label: 'Paket dan tagihan' }, { value: 'profil', label: 'Logo dan kontak' }]}
+            value={manageTab}
+            onChange={setManageTab}
+          />
+        </View>
+        {manageTab === 'profil' && planTarget ? (
+          <>
+            <CompanyProfileForm key={planTarget.id} company={planTarget} onSaved={reload} />
+            {companies.length > 1 && (
+              <Button
+                title="Hapus PT ini"
+                variant="danger"
+                icon="trash-2"
+                style={{ marginTop: spacing.xxl }}
+                onPress={() => { select(); setDeleteCompanyTarget(planTarget); setPlanTarget(null); }}
+              />
+            )}
+          </>
+        ) : (
+        <>
         <View style={styles.planFields}>
           <View>
             <Text style={styles.label}>Paket</Text>
@@ -476,7 +567,7 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
           </View>
           <View>
             <Text style={styles.label}>User tambahan di atas kuota paket</Text>
-            <TextInput style={styles.input} value={pExtra} onChangeText={setPExtra} keyboardType="number-pad" placeholder="0" placeholderTextColor={colors.muted} accessibilityLabel="User tambahan" />
+            <TextInput style={styles.input} value={pExtra} onChangeText={setPExtra} keyboardType="number-pad" placeholder="0" accessibilityLabel="User tambahan" />
           </View>
           <View>
             <Text style={styles.label}>Add-on gaji</Text>
@@ -532,6 +623,8 @@ export const AdminCompanyManager: React.FC<AdminCompanyManagerProps> = ({
           <Button title="Batal" variant="outline" fullWidth={false} onPress={() => setPlanTarget(null)} style={styles.btnFlex} />
           <Button title="Simpan paket" fullWidth={false} loading={pSaving} onPress={handleSavePlan} style={styles.btnFlex} />
         </View>
+        </>
+        )}
       </Modal>
 
       {/* DIALOG KONFIRMASI HAPUS ADMIN */}
@@ -601,9 +694,25 @@ const styles = StyleSheet.create({
   planFields: { gap: spacing.md, marginBottom: spacing.md, zIndex: 10 },
   btnFlex: { flexGrow: 1 },
   row: {
-    flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.lg,
-    paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border,
+    flexDirection: 'row', alignItems: 'center', columnGap: spacing.md,
+    paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.border,
   },
+  thumb: { width: 44, height: 44, borderRadius: radius.md, backgroundColor: colors.surfaceMuted, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  thumbImg: { width: 38, height: 38 },
+  thumbText: { fontSize: fontSize.md, fontWeight: '600', color: colors.muted },
+  chip: { fontSize: fontSize.xs, fontWeight: '600', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, overflow: 'hidden' },
+  chipOk: { color: colors.successInk, backgroundColor: colors.successSoft },
+  chipWarn: { color: colors.warningInk, backgroundColor: colors.warningSoft },
+  chipBad: { color: colors.dangerInk, backgroundColor: colors.dangerSoft },
+  toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md, zIndex: 5 },
+  search: {
+    flexGrow: 1, flexBasis: 260, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.inputMinHeight,
+    borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, backgroundColor: colors.surface,
+  },
+  searchInput: { flex: 1, minWidth: 0, minHeight: 44, fontSize: fontSize.sm, color: colors.ink },
+  sortBox: { flexBasis: 240, flexGrow: 0 },
+  back: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 44, alignSelf: 'flex-start', marginBottom: spacing.sm },
+  tabs: { marginBottom: spacing.lg },
   rowMain: { flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 0, gap: 2 },
   rowTitle: { fontSize: fontSize.md, fontWeight: '600', color: colors.ink },
   links: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.xs, marginHorizontal: -spacing.xs },

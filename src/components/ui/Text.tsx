@@ -8,7 +8,7 @@ import {
   TextInputProps,
   TextProps,
 } from 'react-native';
-import { fontFamily } from '../../theme';
+import { colors, fontFamily } from '../../theme';
 import { t, useLang } from '../../i18n';
 
 /** Potongan teks yang bersebelahan digabung dulu supaya diterjemahkan sebagai satu kalimat. */
@@ -44,7 +44,7 @@ export const Text = ({ style, children, accessibilityLabel, ...props }: TextProp
 export const TextInput = ({ style, placeholder, accessibilityLabel, ...props }: TextInputProps & { ref?: React.Ref<RNTextInput> }) => {
   useLang();
   return (
-    <RNTextInput {...props} placeholder={t(placeholder)} accessibilityLabel={t(accessibilityLabel)} style={[styles.base, style]} />
+    <RNTextInput placeholderTextColor={colors.faint} {...props} placeholder={t(placeholder)} accessibilityLabel={t(accessibilityLabel)} style={[styles.base, style]} />
   );
 };
 /** Sebarkan di View bertepi yang membungkus TextInput tanpa tepi: garis fokus mengikuti kotaknya (public/index.html). */

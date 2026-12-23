@@ -127,7 +127,6 @@ export const DepartmentDropdown: React.FC<DepartmentDropdownProps> = ({
         <TextInput
           style={styles.input}
           placeholder="Nama departemen baru"
-          placeholderTextColor={colors.muted}
           accessibilityLabel="Nama departemen baru"
           value={newDeptName}
           onChangeText={(t) => {

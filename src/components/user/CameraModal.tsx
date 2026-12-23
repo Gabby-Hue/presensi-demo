@@ -18,7 +18,7 @@ import { colors, fontFamily, fontSize, radius, spacing } from '../../theme';
 import { clockWIB } from '../../utils/rail';
 import { tap } from '../../services/feedbackService';
 import { t } from '../../i18n';
-import { scanFace } from '../../services/faceService';
+import { FaceMode, scanFace } from '../../services/faceService';
 
 /** Isi stempel di bawah foto. */
 export interface PhotoStamp {
@@ -34,8 +34,8 @@ interface CameraModalProps {
   onConfirmPhoto: (photoUri: string, face?: number[]) => void;
   attendanceTypeLabel: string;
   stamp?: PhotoStamp;
-  /** Wajib lolos pindai wajah (toleh kiri-kanan) sebelum foto diambil. */
-  faceScan?: boolean;
+  /** enroll: daftar wajah (toleh kiri-kanan). verify: wajah harus cocok dengan pemilik akun sebelum foto diambil. */
+  faceScan?: FaceMode;
 }
 
 const PHOTO = { w: 480, h: 640, strip: 136 };
@@ -78,7 +78,7 @@ export const CameraModal: React.FC<CameraModalProps> = ({
   const [webStream, setWebStream] = useState<MediaStream | null>(null);
   const [webError, setWebError] = useState<string | null>(null);
   const [facing, setFacing] = useState<'front' | 'back'>('front');
-  const [faceHint, setFaceHint] = useState<string | null>(null);
+  const [faceHint, setFaceHint] = useState<{ text: string; ok: boolean | null } | null>(null);
   const faceRef = useRef<number[] | undefined>(undefined);
 
   const cameraRef = useRef<CameraView>(null);
@@ -221,9 +221,12 @@ export const CameraModal: React.FC<CameraModalProps> = ({
         faceRef.current = undefined;
         if (faceScan && video) {
           try {
-            faceRef.current = await scanFace(video, setFaceHint);
-          } finally {
+            faceRef.current = await scanFace(video, faceScan, (text, ok) => setFaceHint({ text, ok }));
             setFaceHint(null);
+          } catch (e: any) {
+            // Kamera tetap terbuka; pesan merah di bingkai, tekan tombol lagi untuk mengulang.
+            setFaceHint({ text: e?.message || 'Pemindaian wajah gagal.', ok: false });
+            return; // finally di bawah tetap mematikan status capturing
           }
         }
         // Sebelum gambar pertama datang, hasilnya hitam; tunggu paling lama 5 detik
@@ -306,9 +309,15 @@ export const CameraModal: React.FC<CameraModalProps> = ({
 
   const renderGuide = () => (
     <View style={styles.guideOverlay}>
-      <View style={styles.guideFrame} />
+      <View
+        style={[
+          styles.guideFrame,
+          faceHint?.ok === true && { borderColor: colors.success, borderWidth: 4 },
+          faceHint?.ok === false && { borderColor: colors.danger, borderWidth: 4 },
+        ]}
+      />
       <Text style={styles.guideText}>
-        {faceHint || (facing === 'front' ? 'Posisikan wajah Anda di dalam bingkai' : 'Arahkan kamera ke objek atau lokasi kerja')}
+        {faceHint?.text || (faceScan && 'Tekan tombol bulat untuk mulai memindai wajah') || (facing === 'front' ? 'Posisikan wajah Anda di dalam bingkai' : 'Arahkan kamera ke objek atau lokasi kerja')}
       </Text>
     </View>
   );

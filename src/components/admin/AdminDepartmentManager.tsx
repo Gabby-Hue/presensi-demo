@@ -359,7 +359,6 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
                 value={newDeptName}
                 onChangeText={setNewDeptName}
                 placeholder="Contoh: Pemasaran"
-                placeholderTextColor={colors.muted}
                 onSubmitEditing={handleAddDepartment}
                 accessibilityLabel="Nama departemen baru"
                 autoFocus={showAdd}
@@ -384,7 +383,6 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
               value={deptQuery}
               onChangeText={setDeptQuery}
               placeholder="Cari departemen atau karyawan"
-              placeholderTextColor={colors.muted}
               accessibilityLabel="Cari departemen atau karyawan"
             />
             {deptQuery ? (
@@ -476,7 +474,6 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
           value={renameValue}
           onChangeText={setRenameValue}
           placeholder="Nama departemen"
-          placeholderTextColor={colors.muted}
           accessibilityLabel="Nama baru departemen"
           autoFocus
         />
@@ -521,7 +518,6 @@ export const AdminDepartmentManager: React.FC<AdminDepartmentManagerProps> = ({
                   value={staffQuery}
                   onChangeText={setStaffQuery}
                   placeholder="Cari nama karyawan"
-                  placeholderTextColor={colors.muted}
                   accessibilityLabel="Cari nama karyawan"
                 />
               </View>

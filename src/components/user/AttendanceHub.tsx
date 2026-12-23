@@ -921,6 +921,12 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
   const handleConfirmPhotoSubmit = async (photoUri: string, face?: number[]) => {
     setSubmitting(true);
     try {
+      // Absen pertama sekaligus daftar wajah; absen berikutnya dicocokkan dengan wajah ini.
+      if (face && !user.faceEnrolled) {
+        const enrolled = await AttendanceService.enrollFace(user.id, face);
+        if (!enrolled.success) throw new Error(enrolled.message);
+        onUpdateUser?.({ ...user, faceEnrolled: true });
+      }
       // 1. Upload swafoto ke Storage dulu -> dapat URL publik.
       const publicPhotoUrl = await StorageService.uploadAttendancePhoto(user.id, photoUri);
 
@@ -1247,7 +1253,6 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
             ref={reasonInputRef}
             style={[styles.reasonInput, reasonTouched && !reason.trim() && { borderColor: colors.danger }]}
             placeholder="Contoh: rapat di tempat klien"
-            placeholderTextColor={colors.muted}
             accessibilityLabel="Alasan di luar kantor"
             value={reason}
             onChangeText={(text) => {
@@ -1667,6 +1672,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
       }}
       userName={user.fullName}
       userAvatarUrl={user.avatarUrl}
+      brand={user}
       isProfileOpen={showProfileDrawer && !isWide}
       onProfilePress={isWide ? undefined : () => setShowProfileDrawer((prev) => !prev)}
     >
@@ -1737,7 +1743,7 @@ export const AttendanceHub: React.FC<AttendanceHubProps> = ({
           setPendingLeaveData(null);
         }}
         onConfirmPhoto={handleConfirmPhotoSubmit}
-        faceScan={!pendingLeaveData && user.role === 'employee' && !!user.companyAddons?.includes('face')}
+        faceScan={!pendingLeaveData && user.role === 'employee' && user.companyAddons?.includes('face') ? (user.faceEnrolled ? 'verify' : 'enroll') : undefined}
         attendanceTypeLabel={`Absen ${mode}, ${place === 'kantor' ? (nearestOffice?.officeName || 'kantor') : 'di luar kantor'}`}
         stamp={{
           title: mode === 'masuk' ? 'Masuk' : 'Pulang',

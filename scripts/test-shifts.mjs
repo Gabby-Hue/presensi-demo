@@ -43,6 +43,17 @@ assert.equal(countLeaveDays('2026-11-30', '2026-12-06', false, (d) => !work(u, d
 // 1-7 Des, hari ini 8 Des: alpha 6, Rabu tidak dihitung
 assert.equal(buildPayroll([u], [], shifts, [], '2026-12', '2026-12-08')[0].alpha, 6);
 
+// Jadwal diubah 8 Des (libur Rabu jadi Selasa, Minggu libur, jam shift ikut diubah): tanggal sebelumnya tidak berubah
+const past = { before: '2026-12-08', shiftId: null, shiftSchedule: u.shiftSchedule, shifts: [{ ...shifts[0], startTime: '05:00' }] };
+const moved = { ...u, shiftSchedule: { 0: OFF, 1: 'a', 2: OFF, 3: 'a', 4: 'a', 5: 'a', 6: 'a' }, shiftHistory: [past] };
+assert.deepEqual(['2026-12-01', '2026-12-02', '2026-12-06'].map((d) => work(moved, d)), [true, false, true], 'sebelum diubah');
+assert.deepEqual(['2026-12-08', '2026-12-09', '2026-12-13'].map((d) => work(moved, d)), [false, true, false], 'sejak diubah');
+assert.equal(scheduleFor(moved, '2026-12-07', shifts).start, '05:00');
+assert.equal(scheduleFor(moved, '2026-12-09', shifts).start, '06:00');
+assert.equal(scheduleFor(moved, '2026-12-07', []).name, 'Pagi', 'shift yang dihapus tetap ada di riwayat');
+assert.equal(work({ ...moved, shiftHistory: [{ ...past, before: '2026-12-02', shiftSchedule: null }, past] }, '2026-12-01'), true, 'entri paling awal dipakai');
+assert.equal(buildPayroll([moved], [], shifts, [], '2026-12', '2026-12-08')[0].alpha, 6);
+
 // Lembur di hari libur dengan pengajuan disetujui: pakai jam pengajuan (3), bukan 3 + 8
 const rec = (x) => ({ userId: 'u', approvalStatus: 'approved', date: '2026-12-02', ...x });
 const recs = [

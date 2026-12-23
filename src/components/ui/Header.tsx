@@ -6,6 +6,7 @@ import { UserProfile } from '../../types/attendance';
 import { colors, fontSize, spacing } from '../../theme';
 import { Avatar } from './Avatar';
 import { t } from '../../i18n';
+import { brandOf } from '../../utils/brand';
 
 interface HeaderProps {
   user: UserProfile;
@@ -14,8 +15,8 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({ user, onPressProfile }) => (
   <View style={styles.container}>
-    <Image source={require('../../../assets/logo-cakra.png')} style={styles.logo} resizeMode="contain" />
-    <Text style={styles.appName}>PresensiPro</Text>
+    <Image source={brandOf(user).source} style={styles.logo} resizeMode="contain" />
+    <Text style={styles.appName} numberOfLines={1}>{brandOf(user).name}</Text>
     <TouchableOpacity
       activeOpacity={0.8}
       onPress={onPressProfile}

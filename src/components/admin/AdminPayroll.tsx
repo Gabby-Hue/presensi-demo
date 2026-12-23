@@ -61,7 +61,7 @@ const attendanceText = (a: PayrollRow) =>
   ].filter(Boolean).join(', ');
 
 const MoneyField: React.FC<{ label: string; value: number; onChange: (n: number) => void; style?: object }> = ({ label, value, onChange, style }) => (
-  <TextInput style={[styles.input, style]} keyboardType="number-pad" accessibilityLabel={label} placeholder="0" placeholderTextColor={colors.muted}
+  <TextInput style={[styles.input, style]} keyboardType="number-pad" accessibilityLabel={label} placeholder="0"
     value={value ? rupiah(value) : ''} maxLength={18} onChangeText={(t) => onChange(Number(t.replace(/\D/g, '')) || 0)} />
 );
 
@@ -99,7 +99,7 @@ const NamedRows: React.FC<{ kind: 'pendapatan' | 'potongan'; list: PayCut[]; onC
         return (
           <View key={i} style={styles.slipRow}>
             <TextInput style={[styles.input, styles.grow, { paddingHorizontal: 10 }]} value={c.label} maxLength={40} onChangeText={(label) => set(i, { label })}
-              placeholder="Nama" placeholderTextColor={colors.muted} accessibilityLabel={'Nama ' + kind + ' ' + (i + 1)} />
+              placeholder="Nama" accessibilityLabel={'Nama ' + kind + ' ' + (i + 1)} />
             <TouchableOpacity style={styles.remove} onPress={() => { select(); onChange(list.filter((_, j) => j !== i)); }} accessibilityRole="button" accessibilityLabel={t('Hapus ' + name)}>
               <Feather name="x" size={18} color={colors.muted} />
             </TouchableOpacity>
@@ -405,7 +405,7 @@ export const AdminPayroll: React.FC<Props> = ({ currentAdmin, users, offices }) 
             <TakeHome total={livePay.total} />
             <Text style={[styles.label, { marginTop: spacing.lg, marginBottom: 6 }]}>Catatan di slip (boleh kosong)</Text>
             <TextInput style={styles.input} value={adj.note} onChangeText={(note) => setAdj({ ...adj, note })} placeholder="Contoh: kasbon cicilan kedua"
-              placeholderTextColor={colors.muted} accessibilityLabel="Catatan di slip" />
+              accessibilityLabel="Catatan di slip" />
             {livePay.total < 0 && <Text style={styles.error}>Potongan melebihi gaji, belum bisa difinalkan.</Text>}
             {rulesChanged && <Text style={styles.warn}>Aturan gaji belum disimpan. Simpan dulu sebelum memfinalkan.</Text>}
             {error ? <Text style={styles.error}>{error}</Text> : null}

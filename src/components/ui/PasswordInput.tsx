@@ -10,7 +10,7 @@ export const PasswordInput: React.FC<TextInputProps> = ({ style, ...props }) => 
   const [show, setShow] = useState(false);
   return (
     <View style={styles.box} {...fieldBox}>
-      <TextInput {...props} style={[styles.input, style]} placeholderTextColor={colors.muted} secureTextEntry={!show} autoCapitalize="none" autoCorrect={false} />
+      <TextInput {...props} style={[styles.input, style]} secureTextEntry={!show} autoCapitalize="none" autoCorrect={false} />
       <TouchableOpacity
         style={styles.eye}
         onPress={() => setShow(!show)}

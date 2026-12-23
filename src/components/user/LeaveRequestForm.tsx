@@ -295,7 +295,6 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
         keyboardType="number-pad"
         maxLength={5}
         placeholder={placeholder}
-        placeholderTextColor={colors.muted}
         accessibilityLabel={label}
       />
     </View>
@@ -339,7 +338,6 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
       multiline
       numberOfLines={4}
       placeholder={placeholder}
-      placeholderTextColor={colors.muted}
       textAlignVertical="top"
       accessibilityLabel={leaveCategory === 'lembur' ? 'Pekerjaan yang akan dilakukan' : 'Alasan'}
     />
@@ -444,7 +442,6 @@ export const LeaveRequestForm: React.FC<LeaveRequestFormProps> = ({
                   value={arrivalTime}
                   onChangeText={setArrivalTime}
                   placeholder="09:00"
-                  placeholderTextColor={colors.muted}
                   keyboardType="numbers-and-punctuation"
                   accessibilityLabel="Perkiraan jam sampai di kantor"
                 />

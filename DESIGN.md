@@ -77,6 +77,7 @@ Status ditulis sebagai kata berwarna (`ui/Badge`, tanpa kotak). Jumlah di dalam 
 
 ## Shift dan slip gaji
 
+- Perubahan jadwal, jam shift, atau hapus shift berlaku mulai hari itu. Tanggal lampau dibaca dari `shiftHistory` lewat `scheduleFor`, jangan membaca `shiftSchedule` langsung.
 - Warna shift dipilih admin dari `shiftColors` dan unik dalam satu departemen. Warna tidak boleh berubah karena shift lain diubah. Merah muda hanya untuk libur.
 - Form gaji adalah slipnya: tiap angka muncul sekali, di tempat ia diisi. Urutannya pendapatan, potongan, gaji diterima. Baris tambahan tidak ada sampai admin menambahkannya.
 - Simpan menyimpan semua isian slip dan masih bisa diubah; Finalkan mengunci dan menampilkannya ke karyawan. Jangan ada tombol yang hanya menyimpan sebagian.

@@ -136,7 +136,6 @@ export const AttendanceFeed: React.FC<AttendanceFeedProps> = ({
           <TextInput
             style={styles.searchInput}
             placeholder="Cari nama"
-            placeholderTextColor={colors.muted}
             accessibilityLabel="Cari nama karyawan"
             value={search}
             onChangeText={setSearch}

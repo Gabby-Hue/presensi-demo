@@ -371,7 +371,6 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
                   onChangeText={setList}
                   autoCapitalize="none"
                   placeholder={'Budi Pratama, budi@perusahaan.co.id\nSiti Rahma, siti@perusahaan.co.id'}
-                  placeholderTextColor={colors.muted}
                   accessibilityLabel="Daftar karyawan"
                 />
                 <Text style={styles.hint}>Bisa langsung tempel dua kolom dari Excel: nama, lalu email. Departemen dan kata sandi di bawah berlaku untuk semuanya.</Text>
@@ -383,7 +382,6 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
                 <TextInput
                   style={styles.input}
                   placeholder="Contoh: Budi Pratama"
-                  placeholderTextColor={colors.muted}
                   value={fullName}
                   onChangeText={setFullName}
                   accessibilityLabel="Nama lengkap"
@@ -405,7 +403,6 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
                 <TextInput
                   style={styles.input}
                   placeholder="Contoh: budi@perusahaan.co.id"
-                  placeholderTextColor={colors.muted}
                   value={email}
                   onChangeText={setEmail}
                   autoCapitalize="none"
@@ -447,7 +444,6 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
               value={query}
               onChangeText={setQuery}
               placeholder="Cari nama, email, atau departemen"
-              placeholderTextColor={colors.muted}
               accessibilityLabel="Cari karyawan"
             />
             {query ? (
@@ -568,7 +564,6 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
               keyboardType="number-pad"
               maxLength={3}
               placeholder="Tidak diubah"
-              placeholderTextColor={colors.muted}
               accessibilityLabel="Jatah cuti per tahun untuk semua"
             />
           </View>
@@ -591,7 +586,6 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
               value={editName}
               onChangeText={setEditName}
               placeholder="Nama lengkap"
-              placeholderTextColor={colors.muted}
               accessibilityLabel="Nama lengkap"
             />
           </View>
@@ -632,7 +626,6 @@ export const AdminEmployeeManager: React.FC<AdminEmployeeManagerProps> = ({
               keyboardType="number-pad"
               maxLength={3}
               placeholder={String(DEFAULT_LEAVE_QUOTA)}
-              placeholderTextColor={colors.muted}
               accessibilityLabel="Jatah cuti per tahun"
             />
             <Text style={styles.hint}>Izin mengurangi jatah cuti, sakit tidak. Izin setengah hari dihitung 0,5 hari.</Text>

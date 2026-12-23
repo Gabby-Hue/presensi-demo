@@ -1,4 +1,5 @@
 // Navigasi karyawan, Profil selalu lingkaran di tengah. HP: bar bawah. Laptop: bar atas.
+import { brandOf } from '../../utils/brand';
 import React from 'react';
 import { Image, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,6 +25,7 @@ interface BottomNavBarProps {
   onTabChange: (tab: UserTabKey) => void;
   userName: string;
   userAvatarUrl?: string | null;
+  brand?: { companyLogoUrl?: string; companyName?: string };
   isProfileOpen?: boolean;
   onProfilePress?: () => void;
   /** Bar atas untuk layar lebar. */
@@ -37,12 +39,14 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
   onTabChange,
   userName,
   userAvatarUrl,
+  brand: brandUser,
   isProfileOpen = false,
   onProfilePress,
   wide,
   children,
 }) => {
   const insets = useSafeAreaInsets();
+  const brand = brandOf(brandUser);
 
   const handlePress = (key: UserTabKey) => {
     void select();
@@ -85,8 +89,8 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
       <View style={styles.top}>
         <View style={styles.topInner}>
           <View style={styles.side}>
-            <Image source={require('../../../assets/logo-cakra.png')} style={styles.logo} resizeMode="contain" />
-            <Text style={styles.brand}>PresensiPro</Text>
+            <Image source={brand.source} style={styles.logo} resizeMode="contain" />
+            <Text style={styles.brand} numberOfLines={1}>{brand.name}</Text>
           </View>
           <View style={styles.topTabs} accessibilityRole="tablist">{tabs}</View>
           <View style={[styles.side, { justifyContent: 'flex-end' }]}>{children}</View>

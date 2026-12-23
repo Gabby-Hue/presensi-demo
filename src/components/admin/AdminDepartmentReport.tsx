@@ -331,7 +331,6 @@ export const AdminDepartmentReport: React.FC<AdminDepartmentReportProps> = ({ us
             value={query}
             onChangeText={setQuery}
             placeholder="Cari nama karyawan"
-            placeholderTextColor={colors.muted}
             accessibilityLabel="Cari nama karyawan"
           />
           {q && !users.some((u) => u.role === 'employee' && u.fullName.toLowerCase().includes(q)) ? <Text style={styles.empty}>Tidak ada nama yang cocok dengan "{query.trim()}".</Text> : null}
@@ -465,19 +464,19 @@ export const AdminDepartmentReport: React.FC<AdminDepartmentReportProps> = ({ us
             <View style={styles.fieldRow}>
               <View style={styles.fieldDate}>
                 <Text style={styles.label}>Tanggal</Text>
-                <TextInput style={styles.input} value={actForm.date} placeholder="2026-01-31" placeholderTextColor={colors.muted} maxLength={10}
+                <TextInput style={styles.input} value={actForm.date} placeholder="2026-01-31" maxLength={10}
                   accessibilityLabel="Tanggal"
                   onChangeText={(t) => { setActError(null); setActForm((f) => ({ ...f, date: t })); }} />
               </View>
               <View style={styles.fieldTime}>
                 <Text style={styles.label}>Mulai</Text>
-                <TextInput style={styles.input} value={actForm.start} placeholder="08:00" placeholderTextColor={colors.muted} maxLength={5}
+                <TextInput style={styles.input} value={actForm.start} placeholder="08:00" maxLength={5}
                   accessibilityLabel="Jam mulai"
                   onChangeText={(t) => { setActError(null); setActForm((f) => ({ ...f, start: t })); }} />
               </View>
               <View style={styles.fieldTime}>
                 <Text style={styles.label}>Selesai</Text>
-                <TextInput style={styles.input} value={actForm.end} placeholder="17:00" placeholderTextColor={colors.muted} maxLength={5}
+                <TextInput style={styles.input} value={actForm.end} placeholder="17:00" maxLength={5}
                   accessibilityLabel="Jam selesai"
                   onChangeText={(t) => { setActError(null); setActForm((f) => ({ ...f, end: t })); }} />
               </View>
@@ -485,7 +484,7 @@ export const AdminDepartmentReport: React.FC<AdminDepartmentReportProps> = ({ us
             <View>
               <Text style={styles.label}>Yang dikerjakan</Text>
               <TextInput style={[styles.input, styles.textarea]} multiline
-                value={actForm.desc} placeholder="Contoh: memeriksa stok gudang" placeholderTextColor={colors.muted} accessibilityLabel="Yang dikerjakan"
+                value={actForm.desc} placeholder="Contoh: memeriksa stok gudang" accessibilityLabel="Yang dikerjakan"
                 onChangeText={(t) => { setActError(null); setActForm((f) => ({ ...f, desc: t })); }} />
             </View>
             {actError ? <Text style={styles.error}>{actError}</Text> : null}

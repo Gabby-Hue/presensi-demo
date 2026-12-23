@@ -30,7 +30,6 @@ const Money: React.FC<{ label: string; value: number; onChange: (n: number) => v
     maxLength={18}
     accessibilityLabel={label}
     placeholder="0"
-    placeholderTextColor={colors.muted}
     value={value ? rupiah(value) : ''}
     onChangeText={(t) => onChange(Number(t.replace(/\D/g, '')) || 0)}
   />

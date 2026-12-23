@@ -109,7 +109,6 @@ export const LeaveDetailModal: React.FC<LeaveDetailModalProps> = ({
         value={note}
         onChangeText={setNote}
         placeholder={placeholder}
-        placeholderTextColor={colors.muted}
         accessibilityLabel={label}
         multiline
       />

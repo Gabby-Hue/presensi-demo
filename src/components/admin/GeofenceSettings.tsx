@@ -577,7 +577,6 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
         keyboardType="number-pad"
         maxLength={5}
         placeholder={placeholder}
-        placeholderTextColor={colors.muted}
         accessibilityLabel={label}
       />
     </View>
@@ -655,7 +654,6 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
               value={form.officeName}
               onChangeText={(v) => setForm((f) => ({ ...f, officeName: v }))}
               placeholder="Contoh: Kantor Pusat"
-              placeholderTextColor={colors.muted}
               accessibilityLabel="Nama kantor"
             />
           </View>
@@ -668,7 +666,6 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
                 value={addressQuery}
                 onChangeText={setAddressQuery}
                 placeholder="Contoh: Jl. Pemuda, Surabaya"
-                placeholderTextColor={colors.muted}
                 accessibilityLabel="Cari alamat"
                 onSubmitEditing={handleSearchAddress}
               />
@@ -702,7 +699,6 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
                   value={form.latitude}
                   onChangeText={handleLatChange}
                   placeholder="-7.237500"
-                  placeholderTextColor={colors.muted}
                   accessibilityLabel="Garis lintang"
                 />
               </View>
@@ -713,7 +709,6 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
                   value={form.longitude}
                   onChangeText={handleLngChange}
                   placeholder="112.634700"
-                  placeholderTextColor={colors.muted}
                   accessibilityLabel="Garis bujur"
                 />
               </View>
@@ -732,7 +727,6 @@ export const GeofenceSettings: React.FC<OfficeManagerProps> = ({
                 onChangeText={(v) => setForm((f) => ({ ...f, radiusMeters: v.replace(/[^0-9]/g, '') }))}
                 keyboardType="numeric"
                 placeholder="150"
-                placeholderTextColor={colors.muted}
                 accessibilityLabel="Jarak absen dari titik kantor, dalam meter"
               />
               <Text style={styles.unit}>meter</Text>

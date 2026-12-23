@@ -1,6 +1,6 @@
 // Halaman masuk: jam yang sama dengan beranda, lalu dua isian.
 import React, { useEffect, useState } from 'react';
-import { Image, ScrollView, StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { Image, Linking, Platform, ScrollView, StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { Text, TextInput } from '../ui/Text';
@@ -28,6 +28,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
   const zone = zoneName();
   const lang = useLang();
   const isWide = useWindowDimensions().width >= 900;
+
+  // Link khusus PT (?pt=kode): logo dan nomor admin PT itu. Diingat supaya tetap tampil setelah keluar.
+  const [brand, setBrand] = useState<{ name: string; logoUrl?: string; adminPhone?: string } | null>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const slug = new URLSearchParams(window.location.search).get('pt') || window.localStorage.getItem('pt');
+    if (!slug) return;
+    AttendanceService.getCompanyBranding(slug).then((b) => {
+      setBrand(b);
+      if (b) window.localStorage.setItem('pt', slug);
+    });
+  }, []);
+  const wa = brand?.adminPhone?.replace(/\D/g, '').replace(/^0/, '62');
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 10000);
@@ -65,9 +78,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
         <View style={[styles.today, isWide && styles.todayWide]}>
           <View style={styles.brand}>
             <View style={styles.logoPlate}>
-              <Image source={require('../../../assets/logo-cakra.png')} style={styles.logo} resizeMode="contain" />
+              <Image source={brand?.logoUrl ? { uri: brand.logoUrl } : require('../../../assets/logo-cakra.png')} style={styles.logo} resizeMode="contain" />
             </View>
-            <Text style={styles.brandName}>PresensiPro</Text>
+            <Text style={styles.brandName}>{brand?.name || 'PresensiPro'}</Text>
           </View>
           <View>
             <Text style={[styles.clock, isWide && styles.clockWide]}>
@@ -123,7 +136,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
 
             <Button title={lang === 'en' ? 'Log in' : 'Masuk'} loading={loading} onPress={handleLogin} style={styles.submit} />
 
-            <Text style={styles.help}>Lupa kata sandi atau belum punya akun? Hubungi admin kantor Anda.</Text>
+            {wa ? (
+              <Text style={styles.help}>
+                Lupa kata sandi atau belum punya akun? Hubungi admin kantor di{' '}
+                <Text style={styles.link} accessibilityRole="link" onPress={() => Linking.openURL('https://wa.me/' + wa)}>
+                  {brand?.adminPhone}
+                </Text>
+                .
+              </Text>
+            ) : (
+              <Text style={styles.help}>Lupa kata sandi atau belum punya akun? Hubungi admin kantor Anda.</Text>
+            )}
             <View style={styles.lang}>
               <Choices label="Bahasa" options={LANGS.map((l) => ({ ...l, icon: <Flag lang={l.value} /> }))} value={lang} onChange={setLang} />
             </View>
@@ -176,5 +199,6 @@ const styles = StyleSheet.create({
   },
   submit: { marginTop: spacing.xl },
   lang: { marginTop: spacing.xl, flexDirection: 'row', justifyContent: 'center' },
+  link: { color: colors.primary, fontWeight: '600', textDecorationLine: 'underline' },
   help: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted, marginTop: spacing.lg },
 });
